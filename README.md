@@ -32,6 +32,5 @@ Open the local URL printed by Vite.
 | `npm test` | Run the Vitest suite |
 | `npm run test:watch` | Run Vitest in watch mode |
 | `npm run lint` | Run Oxlint |
-| `npm run lint:eslint` | Run ESLint |
 
 The Send/Receive interface currently uses mock transfer state. The transmitter test harness is available in the app's expandable audio test section.
