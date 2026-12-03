@@ -7,7 +7,7 @@
  * Architecture:
  *   getUserMedia  →  MediaStreamAudioSourceNode  →  AnalyserNode
  *                                                        │
- *                                            setInterval sampling loop
+ *                                            clock-anchored FFT sampling loop
  *                                                        │
  *                                            frequencyToBin + dominantBin
  *                                                        │
@@ -27,18 +27,16 @@
  *    energy difference between the two FSK bins exceeds MIN_SNR_MARGIN_DB.
  *    Samples below this threshold are treated as silence and do not advance
  *    the preamble or frame accumulation.
- *  - The sampling interval uses setInterval at symbolDuration * 1000 ms.
- *    This is intentionally simpler than scheduling on the AudioContext timeline
- *    (which is only available on the transmitter side). The receiver-side timing
- *    jitter from setInterval is acceptable because each sample window is long
- *    (80 ms) relative to the jitter (typically ≤ 5 ms).
+ *  - FFT samples are scheduled against an absolute monotonic-clock timeline at
+ *    symbolDuration / SAMPLES_PER_SYMBOL intervals to avoid cumulative timer drift.
+ *    Samples within each symbol are combined by majority vote.
  *  - `start()` is async and returns a Promise that resolves once the microphone
  *    stream is active, or rejects if permission is denied / no mic available.
  *  - `stop()` is synchronous, immediately halts the sampling loop, and releases
  *    all microphone tracks.
  */
 
-import { getAudioContext } from './audioContext.ts';
+import { ensureAudioContextReady } from './audioContext.ts';
 import {
   frequencyToBin,
   dominantBin,
@@ -49,8 +47,10 @@ import {
   SMOOTHING_CONSTANT,
   PREAMBLE_BIT_COUNT,
   PREAMBLE_THRESHOLD,
-  SYMBOL_DURATION,
   MAX_PAYLOAD_BYTES,
+  RECEIVE_TIMEOUT_MS,
+  SAMPLES_PER_SYMBOL,
+  SYNC_MARKER,
 } from './config.ts';
 import type { ReceiveOptions } from '../types.ts';
 
@@ -71,82 +71,16 @@ import type { ReceiveOptions } from '../types.ts';
 const MIN_SNR_MARGIN_DB = 3;
 
 /**
- * Number of SAMPLES_PER_SYMBOL FFT snapshots taken per symbol period for
- * majority-vote bit decision. Set to 1 here because the protocol layer handles
- * timing: the interval fires once per symbol. Majority voting is left as a
- * future enhancement if single-sample accuracy proves insufficient.
- */
-const SAMPLES_PER_SYMBOL = 1;
-
-/**
- * Post-preamble frame field widths in bits (structural protocol constants).
- * Source: docs/protocol-reference.md and .kiro/specs/acoustic-text-transfer/design.md
- *
- * These are NOT tuneable — they are fixed by the agreed frame format:
- *   [ Sync(16) ][ Version(8) ][ Length(8) ][ Payload(N×8) ][ CRC(16) ]
- *
- * Do not change these values without coordinating with the team leader.
+ * Fixed field widths in the existing frame format:
+ * [ Sync(16) ][ Version(8) ][ Length(8) ][ Payload(N×8) ][ CRC(16) ]
  */
 const FRAME_SYNC_BITS    = 16;  // Sync marker: 0x16F3, 2 bytes
 const FRAME_VERSION_BITS = 8;   // Version field: 1 byte
 const FRAME_LENGTH_BITS  = 8;   // Length field: 1 byte
 const FRAME_CRC_BITS     = 16;  // CRC-16: 2 bytes
-
-/**
- * Maximum post-preamble frame transmission time in milliseconds.
- *
- * Derived entirely from locked constants in config.ts:
- *   - SYMBOL_DURATION (seconds per bit)
- *   - MAX_PAYLOAD_BYTES (maximum payload length in bytes)
- *
- * Frame bit count at maximum payload:
- *   Sync(16) + Version(8) + Length(8) + Payload(MAX_PAYLOAD_BYTES × 8) + CRC(16)
- *   = 48 + (MAX_PAYLOAD_BYTES × 8) bits
- *
- * At MAX_PAYLOAD_BYTES = 255 and SYMBOL_DURATION = 0.08 s:
- *   (48 + 2040) × 80 ms = 2088 × 80 ms = 167 040 ms
- *
- * However, the protocol spec and UI enforce a practical limit of MAX_MESSAGE_CHARS = 40
- * characters. At 40 single-byte ASCII characters (worst case for demo):
- *   (48 + 320) × 80 ms = 368 × 80 ms = 29 440 ms
- *
- * We use MAX_PAYLOAD_BYTES here (the hard protocol limit, not the soft UI hint)
- * so the receiver can handle any valid frame the protocol layer could produce,
- * including multi-byte UTF-8 characters where byte count > character count.
- *
- * A 25% safety margin is added on top to absorb:
- *   - setInterval jitter (typically ±5 ms per tick, cumulative over ~2000 ticks)
- *   - AudioContext resume latency on mobile browsers
- *   - Any clock skew between sender and receiver devices
- */
-const MAX_FRAME_BITS =
-  FRAME_SYNC_BITS +
-  FRAME_VERSION_BITS +
-  FRAME_LENGTH_BITS +
-  MAX_PAYLOAD_BYTES * 8 +
-  FRAME_CRC_BITS;
-
-const MAX_FRAME_TRANSMISSION_MS = MAX_FRAME_BITS * (SYMBOL_DURATION * 1000);
-
-/**
- * Receive timeout: milliseconds after preamble detection before giving up.
- *
- * Set to MAX_FRAME_TRANSMISSION_MS plus a 25% safety margin, rounded up to
- * the nearest whole second. This guarantees the timeout cannot fire before
- * a maximum-length frame finishes transmitting.
- *
- * Calculation at locked values (SYMBOL_DURATION=0.08s, MAX_PAYLOAD_BYTES=255):
- *   MAX_FRAME_BITS = 2088 bits
- *   MAX_FRAME_TRANSMISSION_MS = 2088 × 80 = 167 040 ms
- *   + 25% margin → 208 800 ms → rounded up → 209 000 ms (~3.5 minutes)
- *
- * Note: config.ts exports RECEIVE_TIMEOUT_MS = 3000, which was an initial
- * placeholder value. That value is shorter than even the minimum valid frame
- * (48 bits × 80 ms = 3840 ms) and cannot be used directly. The team leader
- * must update config.ts when this discrepancy is formally resolved.
- * Until then, this locally-computed value is used by the receiver.
- */
-export const COMPUTED_RECEIVE_TIMEOUT_MS = Math.ceil(MAX_FRAME_TRANSMISSION_MS * 1.25 / 1000) * 1000;
+const FRAME_HEADER_BITS =
+  FRAME_SYNC_BITS + FRAME_VERSION_BITS + FRAME_LENGTH_BITS;
+const FRAME_FIXED_BITS = FRAME_HEADER_BITS + FRAME_CRC_BITS;
 
 // ══════════════════════════════════════════════════════════════════════════
 // Internal State Types
@@ -197,8 +131,14 @@ export class AcousticReceiver {
   private analyserNode: AnalyserNode | null = null;
 
   // ── Sampling loop ──────────────────────────────────────────────────────
-  private samplingIntervalId: ReturnType<typeof setInterval> | null = null;
+  private samplingTimerId: ReturnType<typeof setTimeout> | null = null;
   private receiveTimeoutId: ReturnType<typeof setTimeout> | null = null;
+  private sampleIntervalMs = 0;
+  private nextSampleAt: number | null = null;
+  private samplesInSymbol = 0;
+  private sampleVotes: (0 | 1)[] = [];
+  private expectedFrameBitCount: number | null = null;
+  private syncMarkerValid: boolean | null = null;
 
   // ── FFT buffer (allocated in start(), sized to fftSize / 2) ───────────
   private fftBuffer: Float32Array<ArrayBuffer> | null = null;
@@ -261,7 +201,8 @@ export class AcousticReceiver {
 
     try {
       // ── 1. Get the shared AudioContext ────────────────────────────────
-      this.audioContext = getAudioContext();
+      this.audioContext = await ensureAudioContextReady();
+      if (this.stopped) return;
 
       // ── 2. Request microphone ─────────────────────────────────────────
       //   AGC, echo cancellation, and noise suppression are disabled so the
@@ -308,10 +249,10 @@ export class AcousticReceiver {
       this.phase = 'scanning';
 
       // ── 6. Start the sampling loop ────────────────────────────────────
-      const intervalMs = this.options.symbolDuration * 1000 * SAMPLES_PER_SYMBOL;
-      this.samplingIntervalId = setInterval(() => {
-        this._sample();
-      }, intervalMs);
+      this.sampleIntervalMs =
+        (this.options.symbolDuration * 1000) / SAMPLES_PER_SYMBOL;
+      this.nextSampleAt = performance.now() + this.sampleIntervalMs;
+      this._scheduleNextSample();
     } catch (err) {
       const error = toError(err, 'AcousticReceiver.start() failed');
       this._cleanup();
@@ -335,19 +276,16 @@ export class AcousticReceiver {
   // ══════════════════════════════════════════════════════════════════════
 
   /**
-   * Called once per symbol interval by setInterval.
-   * Reads the FFT and advances the preamble/frame state machine.
+   * Reads one FFT snapshot. Three snapshots are combined into one symbol bit.
    *
    * SNR gating applies only during 'scanning':
    *   - During 'scanning': a low-SNR sample is skipped entirely. Random room
    *     noise produces nearly equal energy at both FSK bins, which could cause
    *     spurious alternating-bit patterns and false preamble detection. Skipping
    *     ambiguous samples prevents that.
-   *   - During 'syncing' and 'receiving': the transmitter is mid-frame and every
-   *     interval corresponds to one transmitted bit. The receiver must record a
-   *     bit for every tick — skipping would drop a bit position and shift all
-   *     subsequent bits. The spec rule applies unconditionally: whichever FSK bin
-   *     has higher energy wins, regardless of margin.
+   *   - During 'syncing' and 'receiving': all snapshots count toward the symbol
+   *     decision, even at low SNR, so an ambiguous read cannot shift later bit
+   *     positions. The majority winner is used regardless of SNR margin.
    */
   private _sample(): void {
     if (this.stopped || this.phase === 'idle' || this.phase === 'done') return;
@@ -359,26 +297,37 @@ export class AcousticReceiver {
     // ── Read FFT magnitudes ───────────────────────────────────────────
     analyser.getFloatFrequencyData(fftData);
 
+    const margin = snrMargin(fftData, [this.bin0, this.bin1]);
+    if (this.phase === 'scanning' && margin >= MIN_SNR_MARGIN_DB) {
+      this.sampleVotes.push(
+        dominantBin(fftData, [this.bin0, this.bin1]) === this.bin1 ? 1 : 0,
+      );
+    } else if (this.phase !== 'scanning') {
+      this.sampleVotes.push(
+        dominantBin(fftData, [this.bin0, this.bin1]) === this.bin1 ? 1 : 0,
+      );
+    }
+
+    this.samplesInSymbol++;
+    if (this.samplesInSymbol < SAMPLES_PER_SYMBOL) return;
+
+    const votes = this.sampleVotes;
+    this.sampleVotes = [];
+    this.samplesInSymbol = 0;
+    if (votes.length === 0) return;
+
+    const ones = votes.filter((bit) => bit === 1).length;
+    const bit: 0 | 1 = ones > votes.length / 2 ? 1 : 0;
+
     // ── State machine ─────────────────────────────────────────────────
     switch (this.phase) {
       case 'scanning': {
-        // SNR gate: skip ambiguous samples during preamble scanning only.
-        // This prevents room noise from producing false preamble detections.
-        const margin = snrMargin(fftData, [this.bin0, this.bin1]);
-        if (margin < MIN_SNR_MARGIN_DB) {
-          return;
-        }
-        const bit: 0 | 1 = dominantBin(fftData, [this.bin0, this.bin1]) === this.bin1 ? 1 : 0;
         this._processPreambleBit(bit);
         break;
       }
 
       case 'syncing':
       case 'receiving': {
-        // No SNR gate during frame accumulation. Every interval is one
-        // transmitted bit; skipping any tick would shift the bitstream.
-        // dominantBin() always returns the higher-energy bin regardless of margin.
-        const bit: 0 | 1 = dominantBin(fftData, [this.bin0, this.bin1]) === this.bin1 ? 1 : 0;
         this._accumulateFrameBit(bit);
         break;
       }
@@ -457,21 +406,19 @@ export class AcousticReceiver {
     this.preambleDetected = true;
     this.phase = 'syncing';
 
-    // The preamble bits themselves are not part of the frame; start a fresh
-    // accumulation buffer. The protocol layer's parseFrame() will search for
-    // the sync marker within whatever we accumulate from this point on.
+    // The preamble bits themselves are not part of the frame.
     this.bitBuffer = [];
+    this.expectedFrameBitCount = null;
+    this.syncMarkerValid = null;
 
     // Notify the integration layer so the UI can show 'receiving'.
     this.options.onPreamble();
 
-    // Arm the receive timeout: if no complete frame arrives within
-    // COMPUTED_RECEIVE_TIMEOUT_MS of preamble detection, give up and fire
-    // onBitsReady with whatever we have. The protocol layer will then reject
-    // it as 'incomplete'.
-    this.receiveTimeoutId = setTimeout(() => {
-      this._onReceiveTimeout();
-    }, COMPUTED_RECEIVE_TIMEOUT_MS);
+    // Allow time to receive the fixed header, then use its length field to set
+    // a timeout for just this frame rather than the maximum possible payload.
+    this._armReceiveTimeout(
+      FRAME_HEADER_BITS * this.options.symbolDuration * 1000 + RECEIVE_TIMEOUT_MS,
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -481,22 +428,60 @@ export class AcousticReceiver {
   /**
    * Append a bit to the frame accumulation buffer.
    *
-   * The receiver does not know the frame length in advance (it needs to decode
-   * the Length field first). The protocol layer's parseFrame() performs all
-   * frame parsing; the receiver just collects bits until the timeout fires.
-   *
-   * This keeps the protocol boundary clean: the receiver never parses CRC,
-   * version, or length — it only accumulates bits and fires onBitsReady.
+   * Read the existing Length field once available and deliver the exact frame
+   * as soon as its payload and CRC bits have arrived.
    */
   private _accumulateFrameBit(bit: 0 | 1): void {
     this.bitBuffer.push(bit);
 
-    // Transition from 'syncing' to 'receiving' after we have enough bits
-    // for the sync marker (16 bits). The phase label is informational only —
-    // the sampling loop treats both the same way.
-    if (this.phase === 'syncing' && this.bitBuffer.length >= 16) {
-      this.phase = 'receiving';
+    if (
+      this.syncMarkerValid === null &&
+      this.bitBuffer.length >= FRAME_SYNC_BITS
+    ) {
+      let syncMarker = 0;
+      for (let i = 0; i < FRAME_SYNC_BITS; i++) {
+        syncMarker = (syncMarker << 1) | this.bitBuffer[i];
+      }
+      this.syncMarkerValid = syncMarker === SYNC_MARKER;
     }
+
+    if (this.phase === 'syncing' && this.bitBuffer.length >= FRAME_HEADER_BITS) {
+      this.phase = 'receiving';
+      if (this.syncMarkerValid) {
+        const lengthOffset = FRAME_SYNC_BITS + FRAME_VERSION_BITS;
+        let payloadLength = 0;
+        for (let i = 0; i < FRAME_LENGTH_BITS; i++) {
+          payloadLength = (payloadLength << 1) | this.bitBuffer[lengthOffset + i];
+        }
+
+        const boundedPayloadLength = Math.min(payloadLength, MAX_PAYLOAD_BYTES);
+        this.expectedFrameBitCount = FRAME_FIXED_BITS + boundedPayloadLength * 8;
+        const remainingBits = this.expectedFrameBitCount - this.bitBuffer.length;
+        this._armReceiveTimeout(
+          remainingBits * this.options.symbolDuration * 1000 * 1.25 +
+            RECEIVE_TIMEOUT_MS,
+        );
+      }
+    }
+
+    if (
+      this.expectedFrameBitCount !== null &&
+      this.bitBuffer.length >= this.expectedFrameBitCount
+    ) {
+      this.phase = 'done';
+      this._clearSamplingInterval();
+      this._clearReceiveTimeout();
+      this.options.onBitsReady(
+        new Uint8Array(this.bitBuffer.slice(0, this.expectedFrameBitCount)),
+      );
+    }
+  }
+
+  private _armReceiveTimeout(timeoutMs: number): void {
+    this._clearReceiveTimeout();
+    this.receiveTimeoutId = setTimeout(() => {
+      this._onReceiveTimeout();
+    }, timeoutMs);
   }
 
   /**
@@ -518,10 +503,13 @@ export class AcousticReceiver {
   // ══════════════════════════════════════════════════════════════════════
 
   private _clearSamplingInterval(): void {
-    if (this.samplingIntervalId !== null) {
-      clearInterval(this.samplingIntervalId);
-      this.samplingIntervalId = null;
+    if (this.samplingTimerId !== null) {
+      clearTimeout(this.samplingTimerId);
+      this.samplingTimerId = null;
     }
+    this.nextSampleAt = null;
+    this.sampleVotes = [];
+    this.samplesInSymbol = 0;
   }
 
   private _clearReceiveTimeout(): void {
@@ -564,6 +552,34 @@ export class AcousticReceiver {
     this._releaseMediaStream();
     this._disconnectAudioGraph();
     this.phase = 'idle';
+  }
+
+  private _scheduleNextSample(): void {
+    const scheduledAt = this.nextSampleAt;
+    if (scheduledAt === null || this.stopped || this.phase === 'done') return;
+
+    this.samplingTimerId = setTimeout(() => {
+      this.samplingTimerId = null;
+      this._sample();
+      if (this.stopped || this.phase === 'done') return;
+
+      let nextSampleAt = scheduledAt + this.sampleIntervalMs;
+      const now = performance.now();
+      if (nextSampleAt <= now) {
+        const missedIntervals =
+          Math.floor((now - nextSampleAt) / this.sampleIntervalMs) + 1;
+        nextSampleAt += missedIntervals * this.sampleIntervalMs;
+        const samplesToBoundary =
+          (SAMPLES_PER_SYMBOL -
+            ((this.samplesInSymbol + missedIntervals) % SAMPLES_PER_SYMBOL)) %
+          SAMPLES_PER_SYMBOL;
+        nextSampleAt += samplesToBoundary * this.sampleIntervalMs;
+        this.sampleVotes = [];
+        this.samplesInSymbol = 0;
+      }
+      this.nextSampleAt = nextSampleAt;
+      this._scheduleNextSample();
+    }, Math.max(0, scheduledAt - performance.now()));
   }
 }
 
