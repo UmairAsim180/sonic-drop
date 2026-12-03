@@ -8,6 +8,8 @@
 // Transfer State Machine
 // ══════════════════════════════════════════════════════════════════════════
 
+export type Mode = 'send' | 'receive'
+
 /** All possible transfer states in the application. */
 export type TransferStatus =
   | 'idle'         // Ready; no transfer in progress

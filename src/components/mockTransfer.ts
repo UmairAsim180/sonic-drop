@@ -3,11 +3,11 @@
 // It only drives the UI so every state can be previewed. It does not use sound.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Mode, TransferStatus } from './types'
+import type { Mode, TransferStatus } from '../types'
 
 export function useMockTransfer() {
-  const [sendStatus, setSendStatus] = useState<TransferStatus>('ready')
-  const [receiveStatus, setReceiveStatus] = useState<TransferStatus>('ready')
+  const [sendStatus, setSendStatus] = useState<TransferStatus>('idle')
+  const [receiveStatus, setReceiveStatus] = useState<TransferStatus>('idle')
   const [receivedMessage, setReceivedMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -30,7 +30,7 @@ export function useMockTransfer() {
 
   const stopListening = useCallback(() => {
     clear()
-    setReceiveStatus('ready')
+    setReceiveStatus('idle')
   }, [])
 
   // Preview helper: force a state so each screen can be checked.

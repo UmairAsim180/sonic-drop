@@ -10,15 +10,16 @@ import type { HistoryEntry } from './components/TransmissionHistory'
 import Footer from './components/Footer'
 import TransmitterDemo from './audio/TransmitterDemo.tsx'
 import { useMockTransfer } from './components/mockTransfer' // TEMPORARY MOCK
-import type { Mode, TransferStatus } from './components/types'
+import type { Mode, TransferStatus } from './types'
 
 const PREVIEW_STATES: TransferStatus[] = [
-  'ready',
-  'listening',
+  'idle',
   'transmitting',
+  'listening',
+  'receiving',
   'success',
-  'invalid_frame',
   'failed',
+  'error',
 ]
 
 export default function App() {

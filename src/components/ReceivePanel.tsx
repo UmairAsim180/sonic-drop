@@ -1,8 +1,16 @@
 import { useState } from 'react'
 import StatusBadge from './StatusBadge'
 import Waveform from './Waveform'
-import type { ReceivePanelProps } from './types'
+import type { TransferStatus } from '../types'
 import { MicrophoneIcon, CopyIcon, StopIcon, AlertIcon, CheckIcon } from './Icons'
+
+interface ReceivePanelProps {
+  status: TransferStatus
+  receivedMessage: string | null
+  errorMessage: string | null
+  onStartListening: () => void
+  onStopListening: () => void
+}
 
 export default function ReceivePanel({
   status,
@@ -13,7 +21,9 @@ export default function ReceivePanel({
 }: ReceivePanelProps) {
   const [copied, setCopied] = useState(false)
   const listening = status === 'listening'
-  const hasError = status === 'invalid_frame' || status === 'failed'
+  const receiving = status === 'receiving'
+  const active = listening || receiving
+  const hasError = status === 'failed' || status === 'error'
   const hasSuccess = status === 'success' && receivedMessage !== null
 
   const handleCopy = async () => {
@@ -38,27 +48,39 @@ export default function ReceivePanel({
             className="text-xl font-bold text-text-main"
             style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
           >
-            {listening ? 'Listening…' : hasSuccess ? 'Message Decoded' : 'Ready to Receive'}
+            {listening
+              ? 'Listening…'
+              : receiving
+                ? 'Receiving…'
+                : hasSuccess
+                  ? 'Message Decoded'
+                  : 'Ready to Receive'}
           </h2>
           <p className="mt-0.5 text-sm text-text-secondary">
             {listening
-              ? 'Processing incoming audio signal'
-              : 'Listen and decode incoming messages'}
+              ? 'Listening for an incoming audio signal'
+              : receiving
+                ? 'Decoding the incoming message'
+                : 'Listen and decode incoming messages'}
           </p>
         </div>
         <StatusBadge status={status} mode="receive" />
       </div>
 
       {/* Waveform */}
-      <Waveform mode={listening ? 'listening' : 'idle'} />
+      <Waveform mode={status} />
 
       {/* Microphone status indicator */}
-      {listening && (
+      {active && (
         <div className="flex items-center gap-3 rounded-xl border border-blue/20 bg-blue/5 px-4 py-3">
           <MicrophoneIcon size={20} className="shrink-0 text-blue" />
           <div>
-            <p className="text-sm font-semibold text-blue">Microphone Active</p>
-            <p className="text-xs text-text-secondary">Audio is processed locally — never uploaded</p>
+            <p className="text-sm font-semibold text-blue">
+              {receiving ? 'Message Detected' : 'Microphone Active'}
+            </p>
+            <p className="text-xs text-text-secondary">
+              {receiving ? 'Decoding audio locally' : 'Audio is processed locally — never uploaded'}
+            </p>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <span className="relative flex h-2.5 w-2.5">
@@ -71,7 +93,7 @@ export default function ReceivePanel({
 
       {/* Control Buttons */}
       <div className="flex flex-wrap items-center gap-3">
-        {listening ? (
+        {active ? (
           <button
             type="button"
             onClick={onStopListening}
@@ -123,11 +145,13 @@ export default function ReceivePanel({
             <AlertIcon size={20} className="mt-0.5 shrink-0 text-error" />
             <div>
               <p className="font-semibold text-error">
-                {status === 'invalid_frame' ? 'Message Damaged' : 'Transfer Failed'}
+                {status === 'error' ? 'Audio Error' : 'Transfer Failed'}
               </p>
               <p className="mt-1 text-sm text-text-secondary">
                 {errorMessage ??
-                  'Nothing was saved. Move the devices closer, raise the sender\'s volume, and try again.'}
+                  (status === 'error'
+                    ? 'Check audio permissions and try again.'
+                    : 'Nothing was saved. Move the devices closer, raise the sender\'s volume, and try again.')}
               </p>
             </div>
           </div>
@@ -179,16 +203,20 @@ export default function ReceivePanel({
       ) : (
         !hasError && (
           <div className="rounded-xl border border-dashed border-border p-6 text-center">
-            {listening ? (
+            {active ? (
               <div className="space-y-2">
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-blue/10">
                   <MicrophoneIcon size={24} className="text-blue" />
                 </div>
                 <p className="text-sm font-medium text-text-secondary">
-                  Waiting for a message from the other device…
+                  {receiving
+                    ? 'Message detected — decoding incoming audio…'
+                    : 'Waiting for a message from the other device…'}
                 </p>
                 <p className="text-xs text-text-muted">
-                  Make sure the sender has their volume turned up
+                  {receiving
+                    ? 'Keep the devices nearby until decoding completes'
+                    : 'Make sure the sender has their volume turned up'}
                 </p>
               </div>
             ) : (

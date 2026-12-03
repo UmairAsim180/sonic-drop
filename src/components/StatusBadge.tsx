@@ -1,4 +1,4 @@
-import type { Mode, TransferStatus } from './types'
+import type { Mode, TransferStatus } from '../types'
 
 interface StatusConfig {
   bg: string
@@ -9,12 +9,19 @@ interface StatusConfig {
 }
 
 const STYLES: Record<TransferStatus, StatusConfig> = {
-  ready: {
+  idle: {
     bg: 'bg-card-bg',
     text: 'text-text-secondary',
     dot: 'bg-text-secondary',
     border: 'border-border',
     glow: false,
+  },
+  transmitting: {
+    bg: 'bg-primary/10',
+    text: 'text-primary',
+    dot: 'bg-primary',
+    border: 'border-primary/30',
+    glow: true,
   },
   listening: {
     bg: 'bg-blue/10',
@@ -23,11 +30,11 @@ const STYLES: Record<TransferStatus, StatusConfig> = {
     border: 'border-blue/30',
     glow: true,
   },
-  transmitting: {
-    bg: 'bg-primary/10',
-    text: 'text-primary',
-    dot: 'bg-primary',
-    border: 'border-primary/30',
+  receiving: {
+    bg: 'bg-blue/10',
+    text: 'text-blue',
+    dot: 'bg-blue',
+    border: 'border-blue/30',
     glow: true,
   },
   success: {
@@ -37,14 +44,14 @@ const STYLES: Record<TransferStatus, StatusConfig> = {
     border: 'border-success/30',
     glow: false,
   },
-  invalid_frame: {
-    bg: 'bg-warning/10',
-    text: 'text-warning',
-    dot: 'bg-warning',
-    border: 'border-warning/30',
+  failed: {
+    bg: 'bg-error/10',
+    text: 'text-error',
+    dot: 'bg-error',
+    border: 'border-error/30',
     glow: false,
   },
-  failed: {
+  error: {
     bg: 'bg-error/10',
     text: 'text-error',
     dot: 'bg-error',
@@ -55,27 +62,29 @@ const STYLES: Record<TransferStatus, StatusConfig> = {
 
 function label(status: TransferStatus, mode: Mode): string {
   switch (status) {
-    case 'ready':
+    case 'idle':
       return 'Ready'
     case 'listening':
       return 'Listening'
+    case 'receiving':
+      return 'Receiving'
     case 'transmitting':
       return mode === 'send' ? 'Transmitting' : 'Processing'
     case 'success':
       return mode === 'send' ? 'Sent' : 'Message Received'
-    case 'invalid_frame':
-      return 'Invalid Frame'
     case 'failed':
       return 'Transfer Failed'
+    case 'error':
+      return 'Error'
   }
 }
 
 function StatusIcon({ status }: { status: TransferStatus }) {
-  if (status === 'listening' || status === 'transmitting') {
+  if (status === 'listening' || status === 'receiving' || status === 'transmitting') {
     return (
       <span className="relative flex h-2 w-2">
-        <span className={`absolute inline-flex h-full w-full rounded-full ${status === 'listening' ? 'bg-blue' : 'bg-primary'} opacity-75 animate-ping`} />
-        <span className={`relative inline-flex h-2 w-2 rounded-full ${status === 'listening' ? 'bg-blue' : 'bg-primary'}`} />
+        <span className={`absolute inline-flex h-full w-full rounded-full ${status === 'transmitting' ? 'bg-primary' : 'bg-blue'} opacity-75 animate-ping`} />
+        <span className={`relative inline-flex h-2 w-2 rounded-full ${status === 'transmitting' ? 'bg-primary' : 'bg-blue'}`} />
       </span>
     )
   }
@@ -88,7 +97,7 @@ function StatusIcon({ status }: { status: TransferStatus }) {
     )
   }
   
-  if (status === 'invalid_frame' || status === 'failed') {
+  if (status === 'failed' || status === 'error') {
     return (
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden>
         <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />

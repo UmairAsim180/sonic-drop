@@ -1,14 +1,18 @@
-type WaveMode = 'idle' | 'listening' | 'transmitting'
+import type { TransferStatus } from '../types'
 
 const BARS = Array.from({ length: 32 }, (_, i) => i)
 
 // Decorative animated waveform that reflects app state
-export default function Waveform({ mode }: { mode: WaveMode }) {
+export default function Waveform({ mode }: { mode: TransferStatus }) {
+  const transmitting = mode === 'transmitting'
+  const listening = mode === 'listening' || mode === 'receiving'
+  const active = transmitting || listening
+
   // Purple gradient for transmitting, blue gradient for listening, subtle gray for idle
   const getBarColor = (index: number) => {
-    if (mode === 'transmitting') {
+    if (transmitting) {
       return index % 2 === 0 ? 'bg-primary' : 'bg-primary-light'
-    } else if (mode === 'listening') {
+    } else if (listening) {
       return index % 2 === 0 ? 'bg-blue' : 'bg-blue-light'
     }
     return 'bg-border'
@@ -26,10 +30,10 @@ export default function Waveform({ mode }: { mode: WaveMode }) {
       className="relative flex h-24 items-center justify-center gap-1 rounded-xl bg-gradient-to-br from-card-bg to-input-bg p-4 overflow-hidden"
     >
       {/* Background glow effect */}
-      {mode !== 'idle' && (
+      {active && (
         <div
           className={`absolute inset-0 opacity-20 blur-2xl ${
-            mode === 'transmitting' 
+            transmitting
               ? 'bg-gradient-to-r from-primary to-primary-light' 
               : 'bg-gradient-to-r from-blue to-blue-light'
           }`}
@@ -44,10 +48,10 @@ export default function Waveform({ mode }: { mode: WaveMode }) {
             <div
               key={i}
               className={`flex-1 max-w-[8px] rounded-full transition-all duration-300 ${getBarColor(i)} ${
-                mode === 'idle' ? 'bar-idle' : 'bar-run'
+                !active ? 'bar-idle' : 'bar-run'
               }`}
               style={
-                mode === 'idle'
+                !active
                   ? { 
                       height: `${baseHeight * 30}%`,
                       opacity: 0.4,
@@ -57,7 +61,7 @@ export default function Waveform({ mode }: { mode: WaveMode }) {
                       height: `${baseHeight * 100}%`,
                       // Transmitting alternates speeds to echo FSK tones
                       animationDuration:
-                        mode === 'transmitting' 
+                        transmitting
                           ? `${0.4 + (i % 2) * 0.3}s` 
                           : `${0.8 + (i % 5) * 0.25}s`,
                       animationDelay: `${(i % 10) * -0.12}s`,
@@ -69,15 +73,15 @@ export default function Waveform({ mode }: { mode: WaveMode }) {
       </div>
 
       {/* Status indicator dot */}
-      {mode !== 'idle' && (
+      {active && (
         <div className="absolute top-3 right-3 flex items-center gap-2">
           <div
             className={`h-2 w-2 rounded-full ${
-              mode === 'transmitting' ? 'bg-primary' : 'bg-blue'
+              transmitting ? 'bg-primary' : 'bg-blue'
             } glow-active`}
           />
           <span className="text-xs font-medium text-text-secondary">
-            {mode === 'transmitting' ? 'Transmitting' : 'Listening'}
+            {transmitting ? 'Transmitting' : mode === 'receiving' ? 'Receiving' : 'Listening'}
           </span>
         </div>
       )}

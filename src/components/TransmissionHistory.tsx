@@ -1,4 +1,4 @@
-import type { TransferStatus, Mode } from './types'
+import type { Mode, TransferStatus } from '../types'
 
 export interface HistoryEntry {
   id: string
@@ -19,12 +19,13 @@ function formatTime(date: Date): string {
 
 function StatusDot({ status }: { status: TransferStatus }) {
   const colors: Record<TransferStatus, string> = {
-    ready: 'bg-text-secondary',
+    idle: 'bg-text-secondary',
     listening: 'bg-blue',
+    receiving: 'bg-blue',
     transmitting: 'bg-primary',
     success: 'bg-success',
-    invalid_frame: 'bg-warning',
     failed: 'bg-error',
+    error: 'bg-error',
   }
   return <span className={`inline-block h-2 w-2 rounded-full ${colors[status]}`} aria-hidden />
 }
@@ -104,7 +105,7 @@ export default function TransmissionHistory({ history, onClear }: TransmissionHi
               className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
                 entry.status === 'success'
                   ? 'bg-success/10 text-success'
-                  : entry.status === 'failed' || entry.status === 'invalid_frame'
+                  : entry.status === 'failed' || entry.status === 'error'
                   ? 'bg-error/10 text-error'
                   : 'bg-text-secondary/10 text-text-secondary'
               }`}

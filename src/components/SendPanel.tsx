@@ -1,16 +1,21 @@
 import { useState } from 'react'
 import StatusBadge from './StatusBadge'
 import Waveform from './Waveform'
-import { MAX_MESSAGE_LENGTH } from './types'
-import type { SendPanelProps } from './types'
+import { MAX_MESSAGE_CHARS } from '../audio/config'
+import type { TransferStatus } from '../types'
 import { SendIcon, TrashIcon } from './Icons'
+
+interface SendPanelProps {
+  status: TransferStatus
+  onSend: (text: string) => void
+}
 
 export default function SendPanel({ status, onSend }: SendPanelProps) {
   const [text, setText] = useState('')
   const [isFocused, setIsFocused] = useState(false)
   const busy = status === 'transmitting'
   const canSend = text.trim().length > 0 && !busy
-  const charPercentage = (text.length / MAX_MESSAGE_LENGTH) * 100
+  const charPercentage = (text.length / MAX_MESSAGE_CHARS) * 100
   const isNearLimit = charPercentage > 80
 
   const handleSend = () => {
@@ -64,7 +69,7 @@ export default function SendPanel({ status, onSend }: SendPanelProps) {
           <textarea
             id="message"
             value={text}
-            maxLength={MAX_MESSAGE_LENGTH}
+            maxLength={MAX_MESSAGE_CHARS}
             rows={4}
             disabled={busy}
             onChange={(e) => setText(e.target.value)}
@@ -87,13 +92,13 @@ export default function SendPanel({ status, onSend }: SendPanelProps) {
             <span
               className={`text-xs font-medium tabular-nums ${
                 isNearLimit
-                  ? text.length >= MAX_MESSAGE_LENGTH
+                  ? text.length >= MAX_MESSAGE_CHARS
                     ? 'text-error'
                     : 'text-warning'
                   : 'text-text-muted'
               }`}
             >
-              {text.length}/{MAX_MESSAGE_LENGTH}
+              {text.length}/{MAX_MESSAGE_CHARS}
             </span>
           </div>
         </div>
@@ -102,7 +107,7 @@ export default function SendPanel({ status, onSend }: SendPanelProps) {
         <div className="h-1 w-full overflow-hidden rounded-full bg-border">
           <div
             className={`h-full rounded-full transition-all duration-300 ${
-              text.length >= MAX_MESSAGE_LENGTH
+              text.length >= MAX_MESSAGE_CHARS
                 ? 'bg-error'
                 : isNearLimit
                 ? 'bg-warning'
