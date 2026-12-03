@@ -12,6 +12,9 @@ export function textToBinary(text) {
 
 // Converts a string of 0s and 1s back into text
 export function binaryToText(binary) {
+  if (typeof binary !== "string" || !/^[01]*$/.test(binary)) {
+    throw new TypeError("Binary input must contain only 0s and 1s");
+  }
   if (binary.length % 8 !== 0) {
     throw new Error("Binary length must be a multiple of 8");
   }
