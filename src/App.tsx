@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 import { useState, useCallback } from 'react'
 import Navbar from './components/Navbar'
 import HeroSection from './components/HeroSection'
@@ -9,6 +8,7 @@ import ReceivePanel from './components/ReceivePanel'
 import TransmissionHistory from './components/TransmissionHistory'
 import type { HistoryEntry } from './components/TransmissionHistory'
 import Footer from './components/Footer'
+import TransmitterDemo from './audio/TransmitterDemo.tsx'
 import { useMockTransfer } from './components/mockTransfer' // TEMPORARY MOCK
 import type { Mode, TransferStatus } from './components/types'
 
@@ -114,6 +114,15 @@ export default function App() {
             </div>
           </details>
 
+          <details className="mt-4 rounded-xl border border-border bg-card-bg p-4">
+            <summary className="cursor-pointer text-sm font-medium text-text-secondary">
+              Audio transmitter test harness
+            </summary>
+            <div className="mt-4">
+              <TransmitterDemo />
+            </div>
+          </details>
+
         </div>
       </main>
 
@@ -124,25 +133,4 @@ export default function App() {
       <Footer />
     </div>
   )
-=======
-/**
- * App.tsx — top-level shell
- *
- * This is a placeholder. Umair Rasheed (Frontend) will replace this with the
- * real Send/Receive UI once the integration layer is ready.
- *
- * During Phase 2 development the TransmitterDemo component below
- * provides a quick in-browser test harness for the audio transmitter.
- */
-import TransmitterDemo from './audio/TransmitterDemo.tsx';
-
-export default function App() {
-  return (
-    <div style={{ fontFamily: 'sans-serif', padding: '2rem', maxWidth: '640px', margin: '0 auto' }}>
-      <h1 style={{ fontSize: '1.5rem', marginBottom: '0.25rem' }}>🔊 SONICDROP</h1>
-      <p style={{ color: '#666', marginTop: 0, marginBottom: '2rem' }}>No Wi-Fi. No Bluetooth. Just sound.</p>
-      <TransmitterDemo />
-    </div>
-  );
->>>>>>> origin/main
 }

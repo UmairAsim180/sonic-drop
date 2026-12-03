@@ -1,13 +1,8 @@
 {
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
-<<<<<<< HEAD
-    "target": "es2023",
-    "lib": ["ES2023", "DOM"],
-=======
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
->>>>>>> origin/main
     "module": "esnext",
     "types": ["vite/client"],
     "allowArbitraryExtensions": true,
@@ -25,12 +20,8 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
-<<<<<<< HEAD
-    "noFallthroughCasesInSwitch": true
-=======
     "noFallthroughCasesInSwitch": true,
     "strict": true
->>>>>>> origin/main
   },
   "include": ["src"]
 }
