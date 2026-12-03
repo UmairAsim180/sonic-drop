@@ -24,6 +24,20 @@ import { ensureAudioContextReady } from './audioContext.ts';
 import type { TransmitOptions } from '../types.ts';
 
 // ══════════════════════════════════════════════════════════════════════════
+// Active Transmission Guard
+// ══════════════════════════════════════════════════════════════════════════
+
+let activeTransmissionCancel: (() => void) | null = null;
+
+/**
+ * Stop any currently scheduled or playing transmission immediately.
+ * Safe to call when idle.
+ */
+export function stopTransmission(): void {
+  activeTransmissionCancel?.();
+}
+
+// ══════════════════════════════════════════════════════════════════════════
 // Public API
 // ══════════════════════════════════════════════════════════════════════════
 
@@ -78,7 +92,27 @@ export async function transmitBits(
     }
   }
 
-  const ctx = await ensureAudioContextReady();
+  if (activeTransmissionCancel !== null) {
+    throw new Error('transmitBits: a transmission is already in progress');
+  }
+
+  let cancelledEarly = false;
+  activeTransmissionCancel = () => {
+    cancelledEarly = true;
+  };
+
+  let ctx: AudioContext;
+  try {
+    ctx = await ensureAudioContextReady();
+  } catch (err) {
+    activeTransmissionCancel = null;
+    throw err;
+  }
+
+  if (cancelledEarly) {
+    activeTransmissionCancel = null;
+    throw new Error('transmitBits: transmission stopped');
+  }
 
   // ── Build the audio graph ─────────────────────────────────────────────
   //
@@ -159,6 +193,9 @@ export async function transmitBits(
     let safetyTimerId: ReturnType<typeof setTimeout> | undefined;
 
     const cleanup = () => {
+      if (activeTransmissionCancel === cancelCurrent) {
+        activeTransmissionCancel = null;
+      }
       if (startTimerId !== undefined) {
         clearTimeout(startTimerId);
         startTimerId = undefined;
@@ -171,6 +208,20 @@ export async function transmitBits(
       gainNode.disconnect();
       oscillator.disconnect();
     };
+
+    const cancelCurrent = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        oscillator.stop();
+      } catch {
+        // oscillator may not have started or already stopped
+      }
+      cleanup();
+      reject(new Error('transmitBits: transmission stopped'));
+    };
+
+    activeTransmissionCancel = cancelCurrent;
 
     oscillator.onended = () => {
       if (settled) return;

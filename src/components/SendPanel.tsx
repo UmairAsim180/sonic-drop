@@ -3,14 +3,15 @@ import StatusBadge from './StatusBadge'
 import Waveform from './Waveform'
 import { MAX_MESSAGE_CHARS } from '../audio/config'
 import type { TransferStatus } from '../types'
-import { SendIcon, TrashIcon } from './Icons'
+import { SendIcon, TrashIcon, AlertIcon, CheckIcon } from './Icons'
 
 interface SendPanelProps {
   status: TransferStatus
+  errorMessage?: string | null
   onSend: (text: string) => void
 }
 
-export default function SendPanel({ status, onSend }: SendPanelProps) {
+export default function SendPanel({ status, errorMessage, onSend }: SendPanelProps) {
   const [text, setText] = useState('')
   const [isFocused, setIsFocused] = useState(false)
   const busy = status === 'transmitting'
@@ -167,6 +168,38 @@ export default function SendPanel({ status, onSend }: SendPanelProps) {
           </button>
         )}
       </div>
+
+      {/* Status Feedback */}
+      {(status === 'error' || status === 'failed') && (
+        <div
+          role="alert"
+          className="rounded-xl border border-error/30 bg-error/5 p-4 fade-in"
+        >
+          <div className="flex items-start gap-3">
+            <AlertIcon size={20} className="mt-0.5 shrink-0 text-error" />
+            <div>
+              <p className="font-semibold text-error">Transmission Error</p>
+              <p className="mt-1 text-sm text-text-secondary">
+                {errorMessage ?? 'Could not transmit audio. Check speaker permissions and try again.'}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {status === 'success' && (
+        <div
+          role="status"
+          className="rounded-xl border border-success/30 bg-success/5 p-4 fade-in"
+        >
+          <div className="flex items-center gap-2.5">
+            <CheckIcon size={18} className="shrink-0 text-success" />
+            <p className="text-sm font-medium text-success">
+              Message transmitted successfully.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Tip text */}
       <p className="flex items-start gap-2 text-sm text-text-muted">

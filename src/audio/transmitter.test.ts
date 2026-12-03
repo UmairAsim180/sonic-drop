@@ -14,7 +14,7 @@ import {
   SYNC_MARKER,
 } from './config.ts';
 import { closeAudioContext } from './audioContext.ts';
-import { getTransmitDuration, transmitBits } from './transmitter.ts';
+import { getTransmitDuration, stopTransmission, transmitBits } from './transmitter.ts';
 
 interface MockAudioContextOptions {
   state?: AudioContextState;
@@ -37,7 +37,10 @@ function installMockAudioContext(opts: MockAudioContextOptions = {}) {
     connect: vi.fn(),
     disconnect: vi.fn(),
     start: vi.fn(),
-    stop: vi.fn(),
+    stop: vi.fn(() => {
+      // Simulate real OscillatorNode behaviour only when stopped normally;
+      // cancel tests may check stop() directly.
+    }),
     onended: null as (() => void) | null,
   };
 
@@ -100,6 +103,7 @@ function installMockAudioContext(opts: MockAudioContextOptions = {}) {
 }
 
 afterEach(() => {
+  stopTransmission();
   closeAudioContext();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -232,5 +236,22 @@ describe('transmitBits AudioContext lifecycle (mocked)', () => {
     expect(scheduledFreqs).toContain(FSK_FREQ_0);
     expect(scheduledFreqs).toContain(FSK_FREQ_1);
     expect(freqEvents[0].value).toBe(FSK_FREQ_0);
+  });
+
+  it('prevents overlapping transmissions and supports stopTransmission()', async () => {
+    const { mockOscillator } = installMockAudioContext({
+      state: 'running',
+      autoEnd: false,
+    });
+
+    const first = transmitBits(new Uint8Array([1, 0]));
+    await Promise.resolve();
+    await expect(transmitBits(new Uint8Array([0, 1]))).rejects.toThrow(
+      /already in progress/i,
+    );
+
+    stopTransmission();
+    await expect(first).rejects.toThrow(/stopped/i);
+    expect(mockOscillator.stop).toHaveBeenCalled();
   });
 });

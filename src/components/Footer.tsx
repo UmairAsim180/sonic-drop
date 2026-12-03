@@ -1,8 +1,8 @@
 import { WaveformLogoIcon } from './Icons'
 
-export default function Footer() {
-  const currentYear = new Date().getFullYear()
+const CURRENT_YEAR = new Date().getFullYear()
 
+export default function Footer() {
   return (
     <footer
       className="mt-auto w-full border-t border-border/50 bg-dark-bg py-8"
@@ -57,7 +57,7 @@ export default function Footer() {
         {/* Bottom section */}
         <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:justify-between">
           <p className="text-xs text-text-muted">
-            © {currentYear} SONICDROP. All rights reserved.
+            © {CURRENT_YEAR} SONICDROP. All rights reserved.
           </p>
           <p className="text-xs text-text-muted">
             Messages are not encrypted. Anyone nearby can hear them.
