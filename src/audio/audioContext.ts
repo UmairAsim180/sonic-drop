@@ -24,6 +24,19 @@ function getAudioContextConstructor(): typeof AudioContext | undefined {
  * @throws {Error} if AudioContext is not supported by the browser
  */
 export function getAudioContext(): AudioContext {
+  const ctx = getOrCreateAudioContext();
+
+  // Resume if suspended (mobile Safari suspends contexts until a user gesture)
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch((err) => {
+      console.error('Failed to resume AudioContext:', err);
+    });
+  }
+
+  return ctx;
+}
+
+function getOrCreateAudioContext(): AudioContext {
   if (!audioContextInstance || audioContextInstance.state === 'closed') {
     const AudioCtx = getAudioContextConstructor();
     if (!AudioCtx) {
@@ -33,13 +46,6 @@ export function getAudioContext(): AudioContext {
     }
 
     audioContextInstance = new AudioCtx();
-  }
-
-  // Resume if suspended (mobile Safari suspends contexts until a user gesture)
-  if (audioContextInstance.state === 'suspended') {
-    audioContextInstance.resume().catch((err) => {
-      console.error('Failed to resume AudioContext:', err);
-    });
   }
 
   return audioContextInstance;
@@ -52,7 +58,7 @@ export function getAudioContext(): AudioContext {
  * @throws {Error} if AudioContext is unsupported or fails to resume into 'running' state
  */
 export async function ensureAudioContextReady(): Promise<AudioContext> {
-  const ctx = getAudioContext();
+  const ctx = getOrCreateAudioContext();
 
   if (ctx.state === 'suspended') {
     try {
