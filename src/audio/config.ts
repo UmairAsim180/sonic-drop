@@ -18,15 +18,15 @@ export const FSK_FREQ_1 = 2200;
 
 /**
  * Duration of each symbol (bit) in seconds.
- * 80 ms is the default symbol duration; shorter presets are experimental.
+ * 40 ms is the default symbol duration; 60 ms and 80 ms are fallback presets.
  */
-export const SYMBOL_DURATION = 0.08; // 80 ms
+export const SYMBOL_DURATION = 0.04; // 40 ms
 
 /**
- * Supported symbol duration presets (seconds) for baseline and experimental speed testing.
+ * Supported symbol duration presets (seconds), ordered from fastest to most reliable.
  * Both sender and receiver must select the same duration.
  */
-export const SYMBOL_DURATION_OPTIONS = [0.08, 0.06, 0.04] as const;
+export const SYMBOL_DURATION_OPTIONS = [0.04, 0.06, 0.08] as const;
 
 /**
  * Amplitude ramp duration at symbol boundaries (seconds).

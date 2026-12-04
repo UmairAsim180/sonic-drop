@@ -181,7 +181,11 @@ export default function SendPanel({
             {SYMBOL_DURATION_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
                 {Math.round(opt * 1000)} ms{' '}
-                {opt === 0.08 ? '(Standard)' : opt === 0.06 ? '(Fast)' : '(Experimental)'}
+                {opt === 0.04
+                  ? '(Fast, Default)'
+                  : opt === 0.06
+                    ? '(Balanced)'
+                    : '(Reliable fallback)'}
               </option>
             ))}
           </select>

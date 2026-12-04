@@ -69,12 +69,16 @@ Both `buildFrame()` (sender) and `parseFrame()` (receiver) must use **identical*
 |---|---|---|
 | Frequency for binary `0` | **1200 Hz** | Bell 202 standard pair |
 | Frequency for binary `1` | **2200 Hz** | 1000 Hz gap; well separated in FFT |
-| Symbol duration | **80 ms default** | 60 ms and 40 ms are experimental presets |
+| Symbol duration | **40 ms default** | 60 ms balanced; 80 ms reliable fallback |
 | Bit order | **MSB first** | Most significant bit of each byte first |
 | Byte order | **Big-endian** | For all multi-byte fields (sync marker, CRC) |
 | Amplitude ramp | **10 ms** | Linear gain fade at symbol boundaries (suppresses clicks) |
 
 All values come from `src/audio/config.ts`.
+
+The sender and receiver share the selected duration in the application. The
+speed selector defaults to 40 ms and remains available to switch both sides to
+60 ms or 80 ms.
 
 ---
 
@@ -165,7 +169,7 @@ type ParseResult =
 |---|---|---|
 | `FSK_FREQ_0` | `src/audio/config.ts` | 1200 |
 | `FSK_FREQ_1` | `src/audio/config.ts` | 2200 |
-| `SYMBOL_DURATION` | `src/audio/config.ts` | 0.08 |
+| `SYMBOL_DURATION` | `src/audio/config.ts` | 0.04 |
 | `PREAMBLE_BIT_COUNT` | `src/audio/config.ts` | 32 |
 | `PREAMBLE_THRESHOLD` | `src/audio/config.ts` | 16 (pairs) |
 | `SYNC_MARKER` | `src/audio/config.ts` | 0x16F3 |

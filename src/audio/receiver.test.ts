@@ -39,6 +39,8 @@ import {
   PROTOCOL_VERSION,
   RECEIVE_TIMEOUT_MS,
   SAMPLES_PER_SYMBOL,
+  SYMBOL_DURATION,
+  SYMBOL_DURATION_OPTIONS,
   SYNC_MARKER,
 } from './config.ts';
 import type { ReceiveOptions } from '../types.ts';
@@ -142,7 +144,7 @@ function makeOptions(overrides: Partial<ReceiveOptions> = {}): MockReceiveOption
   return {
     freq0: 1200,
     freq1: 2200,
-    symbolDuration: 0.08,
+    symbolDuration: SYMBOL_DURATION,
     fftSize: FFT_SIZE,
     onPreamble: vi.fn(),
     onBitsReady: vi.fn(),
@@ -575,7 +577,7 @@ describe('AcousticReceiver — preamble detection', () => {
 
     // We need 32 alternating bits (PREAMBLE_BIT_COUNT) for 16 pairs (PREAMBLE_THRESHOLD).
     // Each tick fires once per symbolDuration. Advance enough ticks.
-    const symbolMs = opts.symbolDuration * 1000; // 80 ms
+    const symbolMs = opts.symbolDuration * 1000;
     vi.advanceTimersByTime(symbolMs * 35); // 35 ticks > 32 needed
 
     expect(opts.onPreamble).toHaveBeenCalledTimes(1);
@@ -805,7 +807,7 @@ describe('AcousticReceiver — receive timeout', () => {
     vi.useFakeTimers();
   });
 
-  it.each([0.08, 0.06, 0.04])(
+  it.each(SYMBOL_DURATION_OPTIONS)(
     'decodes a complete frame at %ss symbol duration',
     async (symbolDuration) => {
       const frameBits = [

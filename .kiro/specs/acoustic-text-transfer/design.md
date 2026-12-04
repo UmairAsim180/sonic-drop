@@ -89,7 +89,7 @@ Exports `transmitBits(bits: Uint8Array, options: TransmitOptions): Promise<void>
 interface TransmitOptions {
   freq0:          number;   // Hz for binary 0 (default 1200)
   freq1:          number;   // Hz for binary 1 (default 2200)
-  symbolDuration: number;   // seconds per bit (default 0.06)
+  symbolDuration: number;   // seconds per bit (default 0.04)
   onStart?:       () => void;
   onEnd?:         () => void;
 }
@@ -119,7 +119,7 @@ interface ReceiveOptions {
   freq0:          number;    // Hz for binary 0
   freq1:          number;    // Hz for binary 1
   symbolDuration: number;    // seconds per bit
-  fftSize:        number;    // AnalyserNode FFT size (power of 2, default 2048)
+  fftSize:        number;    // AnalyserNode FFT size (power of 2, default 512)
   onBitsReady:    (bits: Uint8Array) => void;
   onPreamble:     () => void;   // fires when preamble detected
   onError:        (err: Error) => void;
@@ -128,8 +128,8 @@ interface ReceiveOptions {
 
 Internal sampling loop:
 1. Call `navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })`.
-2. Create `MediaStreamAudioSourceNode` → `AnalyserNode` (fftSize = 2048, smoothingTimeConstant = 0.1).
-3. At each symbol interval (using `setInterval` at `symbolDuration * 1000` ms), call `analyser.getFloatFrequencyData(dataArray)`.
+2. Create `MediaStreamAudioSourceNode` → `AnalyserNode` (fftSize = 512, smoothingTimeConstant = 0.1).
+3. Take five FFT readings per symbol at `symbolDuration / 5` intervals and combine their frequency decisions by majority vote.
 4. Compute the FFT bin index for `freq0` and `freq1`:
    ```
    binIndex = Math.round(frequency * fftSize / sampleRate)
@@ -257,7 +257,7 @@ buildFrame(payload)
         ▼
 transmitBits(bitArray)
   → OscillatorNode alternates between 1200 Hz and 2200 Hz
-  → 80 ms per symbol, amplitude-ramped at boundaries
+  → 40 ms per symbol by default (60 ms balanced / 80 ms reliable fallback), amplitude-ramped at boundaries
   → audio plays through Device A's speaker
         │
         ▼ (sound travels through air)
@@ -266,7 +266,7 @@ Device B's microphone captures audio
         │
         ▼
 AcousticReceiver sampling loop
-  → FFT sampled during 80 ms symbol → compare bin[1200] vs bin[2200]
+  → FFT sampled across each selected symbol duration → compare bins for 1200 Hz and 2200 Hz
   → accumulates bits
   → detects 32-bit alternating preamble → fires onPreamble
   → continues accumulating frame bits → fires onBitsReady
@@ -315,7 +315,7 @@ export interface FskOptions {
 export const DEFAULT_FSK: FskOptions = {
   freq0:          1200,
   freq1:          2200,
-  symbolDuration: 0.06,
+  symbolDuration: 0.04,
 };
 ```
 
@@ -328,8 +328,8 @@ All tuneable constants live in `src/audio/config.ts` (single source of truth):
 ```typescript
 export const FSK_FREQ_0         = 1200;  // Hz — locked protocol value
 export const FSK_FREQ_1         = 2200;  // Hz — locked protocol value
-export const SYMBOL_DURATION    = 0.08;  // seconds (80 ms)
-export const FFT_SIZE           = 2048;  // must be power of 2
+export const SYMBOL_DURATION    = 0.04;  // seconds (40 ms default)
+export const FFT_SIZE           = 512;   // must be power of 2
 export const SMOOTHING_CONSTANT = 0.1;   // AnalyserNode smoothingTimeConstant
 export const SYMBOL_FADE_TIME   = 0.01;  // seconds of amplitude ramp at symbol edges
 export const PREAMBLE_BIT_COUNT = 32;    // total alternating bits in preamble
@@ -347,7 +347,7 @@ No other file should hard-code these values. When tuning, change `config.ts` onl
 - `getUserMedia` with `MediaStreamAudioSourceNode`: requires a secure context (HTTPS or localhost).
 - Mobile Safari requires `AudioContext.resume()` inside a user-gesture handler.
 - AGC / noise suppression constraints are advisory; some browsers may ignore them. If detection is unreliable on a specific device, test with a louder speaker volume first.
-- The FFT bin resolution is `sampleRate / fftSize`. At 48 kHz and fftSize 2048: ~23 Hz per bin. That places 1200 Hz at bin ≈ 51 and 2200 Hz at bin ≈ 94 — well separated. At 44.1 kHz (some devices): bin ≈ 56 and ≈ 102.
+- The FFT bin resolution is `sampleRate / fftSize`. At 48 kHz and fftSize 512: ~94 Hz per bin. The 1200 Hz and 2200 Hz tones remain well separated (approximately bins 13 and 23).
 
 ---
 

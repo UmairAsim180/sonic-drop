@@ -1,9 +1,25 @@
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { PREAMBLE_BIT_COUNT } from '../audio/config.ts';
+import { PREAMBLE_BIT_COUNT, SYMBOL_DURATION } from '../audio/config.ts';
 import { buildFrame, decodeText, encodeText, parseFrame } from '../protocol/frame.ts';
-import { formatParseError } from './useTransferController.ts';
+import { formatParseError, useTransferController } from './useTransferController.ts';
 
 describe('end-to-end protocol ↔ integration pipeline', () => {
+  it('starts the shared sender and receiver speed setting at 40 ms', () => {
+    let initialDuration: number | undefined;
+
+    function Probe() {
+      initialDuration = useTransferController().symbolDuration;
+      return null;
+    }
+
+    renderToString(createElement(Probe));
+
+    expect(initialDuration).toBe(SYMBOL_DURATION);
+    expect(initialDuration).toBe(0.04);
+  });
+
   it('encodes Urdu and ASCII text into a frame and decodes receiver-style bits back', () => {
     const original = 'Hello سلام!';
     const frameBits = buildFrame(encodeText(original));

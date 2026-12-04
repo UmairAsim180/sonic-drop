@@ -48,7 +48,7 @@ These are starting values, not guaranteed finals. Measure on the actual demo dev
 |---|---|
 | Frequency for binary `0` | 1200 Hz |
 | Frequency for binary `1` | 2200 Hz |
-| Symbol duration | 80 ms |
+| Symbol duration | 40 ms default; 60 ms balanced; 80 ms reliable fallback |
 | Bit order | MSB first |
 | Byte order | Big-endian for all multi-byte fields |
 | CRC variant | CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) |

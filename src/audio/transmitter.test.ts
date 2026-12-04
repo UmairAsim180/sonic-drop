@@ -118,7 +118,7 @@ describe('protocol config invariants', () => {
     expect(FSK_FREQ_0).toBe(1200);
     expect(FSK_FREQ_1).toBe(2200);
     expect(FSK_FREQ_0).not.toBe(FSK_FREQ_1);
-    expect(SYMBOL_DURATION).toBe(0.08);
+    expect(SYMBOL_DURATION).toBe(0.04);
     expect(SYMBOL_DURATION).toBeGreaterThanOrEqual(2 * SYMBOL_FADE_TIME);
     expect(PREAMBLE_BIT_COUNT).toBe(32);
     expect(PREAMBLE_THRESHOLD).toBe(16);
@@ -132,16 +132,35 @@ describe('protocol config invariants', () => {
     expect(MAX_PAYLOAD_BYTES).toBe(255);
     expect(DEFAULT_TX_VOLUME).toBeGreaterThanOrEqual(MIN_TX_VOLUME);
     expect(DEFAULT_TX_VOLUME).toBeLessThanOrEqual(MAX_TX_VOLUME);
-    expect(SYMBOL_DURATION_OPTIONS).toEqual([0.08, 0.06, 0.04]);
+    expect(SYMBOL_DURATION_OPTIONS).toEqual([0.04, 0.06, 0.08]);
   });
 });
 
 describe('getTransmitDuration', () => {
   it('computes duration using default and custom symbol durations', () => {
     expect(getTransmitDuration(0)).toBe(0);
-    expect(getTransmitDuration(10)).toBeCloseTo(0.8);
-    expect(getTransmitDuration(96)).toBeCloseTo(7.68);
+    expect(getTransmitDuration(10)).toBeCloseTo(0.4);
+    expect(getTransmitDuration(96)).toBeCloseTo(3.84);
     expect(getTransmitDuration(10, 0.1)).toBeCloseTo(1.0);
+    for (const duration of SYMBOL_DURATION_OPTIONS) {
+      expect(getTransmitDuration(10, duration)).toBeCloseTo(duration * 10);
+    }
+  });
+});
+
+describe('transmitBits default speed', () => {
+  it('uses the configured 40 ms symbol duration when none is provided', async () => {
+    const { mockOscillator } = installMockAudioContext({ state: 'running' });
+    const bits = new Uint8Array([1, 0]);
+
+    await transmitBits(bits);
+
+    const expectedStart = 1.0 + 0.05;
+    expect(mockOscillator.start).toHaveBeenCalledWith(expectedStart);
+    expect(mockOscillator.stop.mock.calls[0][0]).toBeCloseTo(
+      expectedStart + bits.length * SYMBOL_DURATION + 0.02,
+      6,
+    );
   });
 });
 
@@ -303,7 +322,7 @@ describe('transmitBits AudioContext lifecycle (mocked)', () => {
     ]);
   });
 
-  it.each([0.08, 0.06, 0.04])(
+  it.each(SYMBOL_DURATION_OPTIONS)(
     'schedules oscillator stop time accurately for %ss symbol duration',
     async (symbolDuration) => {
       const { mockOscillator } = installMockAudioContext({ state: 'running' });
