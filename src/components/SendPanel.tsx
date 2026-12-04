@@ -1,23 +1,48 @@
 import { useState } from 'react'
 import StatusBadge from './StatusBadge'
 import Waveform from './Waveform'
-import { MAX_MESSAGE_CHARS } from '../audio/config'
+import {
+  MAX_MESSAGE_CHARS,
+  MAX_TX_VOLUME,
+  MIN_TX_VOLUME,
+  PREAMBLE_BIT_COUNT,
+  SYMBOL_DURATION_OPTIONS,
+} from '../audio/config'
+import { getTransmitDuration } from '../audio/transmitter'
+import { encodeText } from '../protocol/frame'
 import type { TransferStatus } from '../types'
 import { SendIcon, TrashIcon, AlertIcon, CheckIcon } from './Icons'
 
 interface SendPanelProps {
   status: TransferStatus
   errorMessage?: string | null
+  volume: number
+  onVolumeChange: (volume: number) => void
+  symbolDuration: number
+  onSymbolDurationChange: (duration: number) => void
   onSend: (text: string) => void
 }
 
-export default function SendPanel({ status, errorMessage, onSend }: SendPanelProps) {
+export default function SendPanel({
+  status,
+  errorMessage,
+  volume,
+  onVolumeChange,
+  symbolDuration,
+  onSymbolDurationChange,
+  onSend,
+}: SendPanelProps) {
   const [text, setText] = useState('')
   const [isFocused, setIsFocused] = useState(false)
   const busy = status === 'transmitting'
   const canSend = text.trim().length > 0 && !busy
   const charPercentage = (text.length / MAX_MESSAGE_CHARS) * 100
   const isNearLimit = charPercentage > 80
+  const trimmedText = text.trim()
+  const estimatedBits =
+    trimmedText.length > 0 ? PREAMBLE_BIT_COUNT + 48 + encodeText(trimmedText).length * 8 : 0
+  const estimatedSeconds =
+    estimatedBits > 0 ? getTransmitDuration(estimatedBits, symbolDuration) : 0
 
   const handleSend = () => {
     if (canSend) {
@@ -116,6 +141,50 @@ export default function SendPanel({ status, errorMessage, onSend }: SendPanelPro
             }`}
             style={{ width: `${Math.min(charPercentage, 100)}%` }}
           />
+        </div>
+      </div>
+
+      {/* Audio & Speed Controls */}
+      <div className="grid gap-4 rounded-xl border border-border bg-input-bg p-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-semibold text-text-secondary">
+            <label htmlFor="tx-volume">Tone Volume</label>
+            <span className="tabular-nums text-text-main">{Math.round(volume * 100)}%</span>
+          </div>
+          <input
+            id="tx-volume"
+            type="range"
+            min={MIN_TX_VOLUME}
+            max={MAX_TX_VOLUME}
+            step={0.05}
+            disabled={busy}
+            value={volume}
+            onChange={(e) => onVolumeChange(Number(e.target.value))}
+            className="w-full accent-primary disabled:opacity-50"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-semibold text-text-secondary">
+            <label htmlFor="tx-speed">Symbol Speed</label>
+            {estimatedSeconds > 0 && (
+              <span className="tabular-nums text-text-muted">~{estimatedSeconds.toFixed(1)}s</span>
+            )}
+          </div>
+          <select
+            id="tx-speed"
+            disabled={busy}
+            value={symbolDuration}
+            onChange={(e) => onSymbolDurationChange(Number(e.target.value))}
+            className="w-full rounded-lg border border-border bg-card-bg px-3 py-1.5 text-xs font-medium text-text-main focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
+          >
+            {SYMBOL_DURATION_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                {Math.round(opt * 1000)} ms{' '}
+                {opt === 0.08 ? '(Standard)' : opt === 0.06 ? '(Fast)' : '(Experimental)'}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 

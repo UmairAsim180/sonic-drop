@@ -8,11 +8,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DEFAULT_TX_VOLUME,
   FFT_SIZE,
   FSK_FREQ_0,
   FSK_FREQ_1,
   MAX_MESSAGE_CHARS,
   MAX_PAYLOAD_BYTES,
+  MAX_TX_VOLUME,
+  MIN_TX_VOLUME,
   SYMBOL_DURATION,
 } from '../audio/config.ts';
 import { AcousticReceiver } from '../audio/receiver.ts';
@@ -54,6 +57,13 @@ export function useTransferController() {
   const [receivedMessage, setReceivedMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [volume, setVolumeState] = useState<number>(DEFAULT_TX_VOLUME);
+  const [symbolDuration, setSymbolDuration] = useState<number>(SYMBOL_DURATION);
+
+  const setVolume = useCallback((next: number) => {
+    if (!Number.isFinite(next)) return;
+    setVolumeState(Math.min(MAX_TX_VOLUME, Math.max(MIN_TX_VOLUME, next)));
+  }, []);
 
   const receiverRef = useRef<AcousticReceiver | null>(null);
   const transmittingRef = useRef(false);
@@ -129,7 +139,8 @@ export function useTransferController() {
         await transmitBits(frameBits, {
           freq0: FSK_FREQ_0,
           freq1: FSK_FREQ_1,
-          symbolDuration: SYMBOL_DURATION,
+          symbolDuration,
+          volume,
         });
 
         if (!mountedRef.current) return;
@@ -150,7 +161,7 @@ export function useTransferController() {
         transmittingRef.current = false;
       }
     },
-    [appendHistory],
+    [appendHistory, symbolDuration, volume],
   );
 
   const startListening = useCallback(async () => {
@@ -170,7 +181,7 @@ export function useTransferController() {
     const receiver = new AcousticReceiver({
       freq0: FSK_FREQ_0,
       freq1: FSK_FREQ_1,
-      symbolDuration: SYMBOL_DURATION,
+      symbolDuration,
       fftSize: FFT_SIZE,
       onPreamble: () => {
         if (!mountedRef.current || receiverRef.current !== receiver) return;
@@ -223,7 +234,7 @@ export function useTransferController() {
     } catch {
       // AcousticReceiver.start() already invokes onError and cleans up.
     }
-  }, [appendHistory]);
+  }, [appendHistory, symbolDuration]);
 
   const clearHistory = useCallback(() => {
     setHistory([]);
@@ -248,6 +259,10 @@ export function useTransferController() {
     receivedMessage,
     errorMessage,
     history,
+    volume,
+    setVolume,
+    symbolDuration,
+    setSymbolDuration,
     send,
     startListening,
     stopListening,

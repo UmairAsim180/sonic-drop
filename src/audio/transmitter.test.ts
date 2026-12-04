@@ -2,14 +2,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CRC_INIT,
   CRC_POLY,
+  DEFAULT_TX_VOLUME,
   FFT_SIZE,
   FSK_FREQ_0,
   FSK_FREQ_1,
   MAX_PAYLOAD_BYTES,
+  MAX_TX_VOLUME,
+  MIN_TX_VOLUME,
   PREAMBLE_BIT_COUNT,
   PREAMBLE_THRESHOLD,
   PROTOCOL_VERSION,
   SYMBOL_DURATION,
+  SYMBOL_DURATION_OPTIONS,
   SYMBOL_FADE_TIME,
   SYNC_MARKER,
 } from './config.ts';
@@ -37,7 +41,7 @@ function installMockAudioContext(opts: MockAudioContextOptions = {}) {
     connect: vi.fn(),
     disconnect: vi.fn(),
     start: vi.fn(),
-    stop: vi.fn(() => {
+    stop: vi.fn((_when?: number) => {
       // Simulate real OscillatorNode behaviour only when stopped normally;
       // cancel tests may check stop() directly.
     }),
@@ -126,6 +130,9 @@ describe('protocol config invariants', () => {
     expect(FFT_SIZE).toBe(2048);
     expect(FFT_SIZE & (FFT_SIZE - 1)).toBe(0);
     expect(MAX_PAYLOAD_BYTES).toBe(255);
+    expect(DEFAULT_TX_VOLUME).toBeGreaterThanOrEqual(MIN_TX_VOLUME);
+    expect(DEFAULT_TX_VOLUME).toBeLessThanOrEqual(MAX_TX_VOLUME);
+    expect(SYMBOL_DURATION_OPTIONS).toEqual([0.08, 0.06, 0.04]);
   });
 });
 
@@ -172,6 +179,18 @@ describe('transmitBits validation', () => {
     await expect(
       transmitBits(bits, { symbolDuration: SYMBOL_FADE_TIME }),
     ).rejects.toThrow(/symbolDuration/i);
+  });
+
+  it('rejects out-of-range or non-finite volume', async () => {
+    const bits = new Uint8Array([0, 1]);
+    await expect(transmitBits(bits, { volume: 0 })).rejects.toThrow(/volume/i);
+    await expect(transmitBits(bits, { volume: MIN_TX_VOLUME - 0.01 })).rejects.toThrow(
+      /volume/i,
+    );
+    await expect(transmitBits(bits, { volume: MAX_TX_VOLUME + 0.1 })).rejects.toThrow(
+      /volume/i,
+    );
+    await expect(transmitBits(bits, { volume: Number.NaN })).rejects.toThrow(/volume/i);
   });
 });
 
@@ -254,4 +273,48 @@ describe('transmitBits AudioContext lifecycle (mocked)', () => {
     await expect(first).rejects.toThrow(/stopped/i);
     expect(mockOscillator.stop).toHaveBeenCalled();
   });
+
+  it('uses DEFAULT_TX_VOLUME by default and respects custom volume', async () => {
+    const { gainRamps } = installMockAudioContext({ state: 'running' });
+    await transmitBits(new Uint8Array([1]));
+    expect(gainRamps.some((r) => r.value === DEFAULT_TX_VOLUME)).toBe(true);
+
+    closeAudioContext();
+    const { gainRamps: customRamps } = installMockAudioContext({ state: 'running' });
+    await transmitBits(new Uint8Array([1]), { volume: 0.7 });
+    expect(customRamps.some((r) => r.value === 0.7)).toBe(true);
+  });
+
+  it('holds steady gain across identical consecutive bits and fades only on transitions', async () => {
+    const { gainRamps } = installMockAudioContext({ state: 'running' });
+    await transmitBits(new Uint8Array([0, 0, 0, 0]));
+    // Only initial fade-in (to DEFAULT_TX_VOLUME) and final fade-out (to 0)
+    expect(gainRamps.map((r) => r.value)).toEqual([DEFAULT_TX_VOLUME, 0]);
+
+    closeAudioContext();
+    const { gainRamps: transitionRamps } = installMockAudioContext({ state: 'running' });
+    await transmitBits(new Uint8Array([0, 1]));
+    // Fade-in, dip to 0 at transition, fade back in, final fade-out
+    expect(transitionRamps.map((r) => r.value)).toEqual([
+      DEFAULT_TX_VOLUME,
+      0,
+      DEFAULT_TX_VOLUME,
+      0,
+    ]);
+  });
+
+  it.each([0.08, 0.06, 0.04])(
+    'schedules oscillator stop time accurately for %ss symbol duration',
+    async (symbolDuration) => {
+      const { mockOscillator } = installMockAudioContext({ state: 'running' });
+      const bits = new Uint8Array([1, 0, 1, 0]);
+
+      await transmitBits(bits, { symbolDuration });
+
+      const expectedStart = 1.0 + 0.05;
+      const expectedStop = expectedStart + bits.length * symbolDuration + 0.02;
+      expect(mockOscillator.start).toHaveBeenCalledWith(expectedStart);
+      expect(mockOscillator.stop.mock.calls[0][0]).toBeCloseTo(expectedStop, 6);
+    },
+  );
 });

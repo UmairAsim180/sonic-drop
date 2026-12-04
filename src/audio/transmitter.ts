@@ -15,8 +15,11 @@
  */
 
 import {
+  DEFAULT_TX_VOLUME,
   FSK_FREQ_0,
   FSK_FREQ_1,
+  MAX_TX_VOLUME,
+  MIN_TX_VOLUME,
   SYMBOL_DURATION,
   SYMBOL_FADE_TIME,
 } from './config.ts';
@@ -70,6 +73,7 @@ export async function transmitBits(
   const freq0 = options.freq0 ?? FSK_FREQ_0;
   const freq1 = options.freq1 ?? FSK_FREQ_1;
   const symbolDuration = options.symbolDuration ?? SYMBOL_DURATION;
+  const volume = options.volume ?? DEFAULT_TX_VOLUME;
   const { onStart, onEnd } = options;
 
   if (!Number.isFinite(freq0) || freq0 <= 0) {
@@ -82,6 +86,11 @@ export async function transmitBits(
   if (!Number.isFinite(symbolDuration) || symbolDuration < minSymbolDuration) {
     throw new Error(
       `transmitBits: symbolDuration must be finite and at least ${minSymbolDuration}s (got ${symbolDuration})`,
+    );
+  }
+  if (!Number.isFinite(volume) || volume < MIN_TX_VOLUME || volume > MAX_TX_VOLUME) {
+    throw new Error(
+      `transmitBits: volume must be between ${MIN_TX_VOLUME} and ${MAX_TX_VOLUME} (got ${volume})`,
     );
   }
 
@@ -145,10 +154,12 @@ export async function transmitBits(
 
   const totalDuration = bits.length * symbolDuration;
   const startTime = ctx.currentTime + 0.05; // 50 ms lookahead; ensures scheduling is complete
+  // Scale boundary ramp cleanly for shorter symbol durations while preserving click suppression
+  const fadeTime = Math.min(SYMBOL_FADE_TIME, symbolDuration * 0.15);
 
-  // Start silent, fade in for the first symbol
+  // Start silent, fade in smoothly for the first symbol
   gainNode.gain.setValueAtTime(0, startTime);
-  gainNode.gain.linearRampToValueAtTime(1, startTime + SYMBOL_FADE_TIME);
+  gainNode.gain.linearRampToValueAtTime(volume, startTime + fadeTime);
 
   // Set initial frequency before oscillator starts
   oscillator.frequency.setValueAtTime(
@@ -165,20 +176,21 @@ export async function transmitBits(
     oscillator.frequency.setValueAtTime(freq, symbolStart);
 
     if (i < bits.length - 1) {
-      // Not the last symbol: fade gain to 0 at the end of this symbol,
-      // then back to 1 at the start of the next. Change frequency at the zero point.
-      const fadeOutStart = symbolEnd - SYMBOL_FADE_TIME;
-      const fadeInEnd = symbolEnd + SYMBOL_FADE_TIME;
       const nextFreq = bits[i + 1] === 1 ? freq1 : freq0;
+      if (nextFreq !== freq) {
+        // Frequency changes at symbolEnd: fade gain to 0, switch frequency at zero-crossing,
+        // then ramp back up to target volume to suppress click artefacts.
+        const fadeOutStart = symbolEnd - fadeTime;
+        const fadeInEnd = symbolEnd + fadeTime;
 
-      gainNode.gain.setValueAtTime(1, fadeOutStart);
-      gainNode.gain.linearRampToValueAtTime(0, symbolEnd);
-      // Schedule the frequency change at the zero-crossing point
-      oscillator.frequency.setValueAtTime(nextFreq, symbolEnd);
-      gainNode.gain.linearRampToValueAtTime(1, fadeInEnd);
+        gainNode.gain.setValueAtTime(volume, fadeOutStart);
+        gainNode.gain.linearRampToValueAtTime(0, symbolEnd);
+        oscillator.frequency.setValueAtTime(nextFreq, symbolEnd);
+        gainNode.gain.linearRampToValueAtTime(volume, fadeInEnd);
+      }
     } else {
       // Last symbol: fade out cleanly to silence
-      gainNode.gain.setValueAtTime(1, symbolEnd - SYMBOL_FADE_TIME);
+      gainNode.gain.setValueAtTime(volume, symbolEnd - fadeTime);
       gainNode.gain.linearRampToValueAtTime(0, symbolEnd);
     }
   }

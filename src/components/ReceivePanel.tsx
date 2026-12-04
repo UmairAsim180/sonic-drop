@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import StatusBadge from './StatusBadge'
 import Waveform from './Waveform'
+import { SYMBOL_DURATION_OPTIONS } from '../audio/config'
 import type { TransferStatus } from '../types'
 import { MicrophoneIcon, CopyIcon, StopIcon, AlertIcon, CheckIcon } from './Icons'
 
@@ -8,6 +9,8 @@ interface ReceivePanelProps {
   status: TransferStatus
   receivedMessage: string | null
   errorMessage: string | null
+  symbolDuration: number
+  onSymbolDurationChange: (duration: number) => void
   onStartListening: () => void
   onStopListening: () => void
 }
@@ -16,6 +19,8 @@ export default function ReceivePanel({
   status,
   receivedMessage,
   errorMessage,
+  symbolDuration,
+  onSymbolDurationChange,
   onStartListening,
   onStopListening,
 }: ReceivePanelProps) {
@@ -91,48 +96,70 @@ export default function ReceivePanel({
         </div>
       )}
 
-      {/* Control Buttons */}
-      <div className="flex flex-wrap items-center gap-3">
-        {active ? (
-          <button
-            type="button"
-            onClick={onStopListening}
-            className="
-              flex items-center gap-2.5
-              rounded-xl px-6 py-3 
-              text-sm font-semibold text-text-main
-              bg-card-bg border border-error/30
-              hover:bg-error/10 hover:border-error/50 hover:text-error
-              focus-visible:outline-2 focus-visible:outline-error
-              active:scale-95
-              transition-all duration-200
-            "
+      {/* Control Buttons & Speed Match */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {active ? (
+            <button
+              type="button"
+              onClick={onStopListening}
+              className="
+                flex items-center gap-2.5
+                rounded-xl px-6 py-3 
+                text-sm font-semibold text-text-main
+                bg-card-bg border border-error/30
+                hover:bg-error/10 hover:border-error/50 hover:text-error
+                focus-visible:outline-2 focus-visible:outline-error
+                active:scale-95
+                transition-all duration-200
+              "
+            >
+              <StopIcon size={16} />
+              Stop Listening
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onStartListening}
+              className="
+                group flex items-center gap-2.5
+                rounded-xl px-6 py-3 
+                text-sm font-semibold text-white
+                bg-gradient-to-r from-blue to-blue-light
+                shadow-lg shadow-blue/25
+                focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue
+                hover:from-[#4ECEF9] hover:to-[#72DEFF]
+                hover:shadow-blue/40
+                hover:-translate-y-0.5
+                active:translate-y-0
+                transition-all duration-200
+              "
+            >
+              <MicrophoneIcon size={18} />
+              Start Listening
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label htmlFor="rx-speed" className="text-xs font-semibold text-text-secondary">
+            Speed:
+          </label>
+          <select
+            id="rx-speed"
+            disabled={active}
+            value={symbolDuration}
+            onChange={(e) => onSymbolDurationChange(Number(e.target.value))}
+            className="rounded-lg border border-border bg-input-bg px-3 py-2 text-xs font-medium text-text-main focus:outline-none focus:ring-2 focus:ring-blue disabled:opacity-50"
           >
-            <StopIcon size={16} />
-            Stop Listening
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onStartListening}
-            className="
-              group flex items-center gap-2.5
-              rounded-xl px-6 py-3 
-              text-sm font-semibold text-white
-              bg-gradient-to-r from-blue to-blue-light
-              shadow-lg shadow-blue/25
-              focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue
-              hover:from-[#4ECEF9] hover:to-[#72DEFF]
-              hover:shadow-blue/40
-              hover:-translate-y-0.5
-              active:translate-y-0
-              transition-all duration-200
-            "
-          >
-            <MicrophoneIcon size={18} />
-            Start Listening
-          </button>
-        )}
+            {SYMBOL_DURATION_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                {Math.round(opt * 1000)} ms{' '}
+                {opt === 0.08 ? '(Standard)' : opt === 0.06 ? '(Fast)' : '(Experimental)'}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Error Alert */}

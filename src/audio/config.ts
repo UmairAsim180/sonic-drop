@@ -26,10 +26,29 @@ export const FSK_FREQ_1 = 2200;
 export const SYMBOL_DURATION = 0.08; // 80 ms
 
 /**
+ * Supported symbol duration presets (seconds) for baseline and experimental speed testing.
+ * Both sender and receiver must select the same duration.
+ */
+export const SYMBOL_DURATION_OPTIONS = [0.08, 0.06, 0.04] as const;
+
+/**
  * Amplitude ramp duration at symbol boundaries (seconds).
  * Applies a linear gain fade to suppress click artefacts from hard FSK frequency switching.
  */
 export const SYMBOL_FADE_TIME = 0.01; // 10 ms
+
+/**
+ * Default transmitter output gain (0.0–1.0).
+ * 0.35 (-9 dB) reduces audible harshness and speaker clipping while preserving
+ * clear tone separation above room noise.
+ */
+export const DEFAULT_TX_VOLUME = 0.35;
+
+/** Minimum allowed transmitter gain. */
+export const MIN_TX_VOLUME = 0.05;
+
+/** Maximum allowed transmitter gain. */
+export const MAX_TX_VOLUME = 1.0;
 
 // ══════════════════════════════════════════════════════════════════════════
 // Frame Protocol Constants

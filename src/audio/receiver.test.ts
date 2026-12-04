@@ -816,6 +816,49 @@ describe('AcousticReceiver — receive timeout', () => {
     vi.useFakeTimers();
   });
 
+  it.each([0.08, 0.06, 0.04])(
+    'decodes a complete frame at %ss symbol duration',
+    async (symbolDuration) => {
+      const frameBits = [
+        ...numberToBits(SYNC_MARKER, 16),
+        ...numberToBits(PROTOCOL_VERSION, 8),
+        ...numberToBits(1, 8),
+        ...numberToBits(0x41, 8),
+        ...numberToBits(0xabcd, 16),
+      ];
+      const transmittedBits = [
+        ...Array.from({ length: 32 }, (_, index) => (index % 2 === 0 ? 1 : 0)),
+        ...frameBits,
+      ];
+      let sampleIndex = 0;
+
+      installMockWebAudio({
+        fftDataOverride: (buf: Float32Array) => {
+          buf.fill(-100);
+          const bit =
+            transmittedBits[Math.floor(sampleIndex / SAMPLES_PER_SYMBOL)] ?? 0;
+          buf[bit === 1 ? 94 : 51] = -20;
+          sampleIndex++;
+        },
+      });
+
+      const opts = makeOptions({ symbolDuration });
+      const receiver = new AcousticReceiver(opts);
+      await receiver.start();
+
+      vi.advanceTimersByTime(
+        transmittedBits.length * symbolDuration * 1000 + 20,
+      );
+
+      expect(opts.onPreamble).toHaveBeenCalledTimes(1);
+      expect(opts.onBitsReady).toHaveBeenCalledTimes(1);
+      expect(opts.onBitsReady.mock.calls[0][0]).toEqual(
+        Uint8Array.from(frameBits),
+      );
+      receiver.stop();
+    },
+  );
+
   it('delivers a complete frame immediately after its declared length arrives', async () => {
     const frameBits = [
       ...numberToBits(SYNC_MARKER, 16),

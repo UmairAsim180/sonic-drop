@@ -64,6 +64,10 @@ export default function App() {
               <SendPanel
                 status={t.sendStatus}
                 errorMessage={t.sendError}
+                volume={t.volume}
+                onVolumeChange={t.setVolume}
+                symbolDuration={t.symbolDuration}
+                onSymbolDurationChange={t.setSymbolDuration}
                 onSend={handleSend}
               />
             ) : (
@@ -71,6 +75,8 @@ export default function App() {
                 status={t.receiveStatus}
                 receivedMessage={t.receivedMessage}
                 errorMessage={t.errorMessage}
+                symbolDuration={t.symbolDuration}
+                onSymbolDurationChange={t.setSymbolDuration}
                 onStartListening={() => {
                   void t.startListening()
                 }}
