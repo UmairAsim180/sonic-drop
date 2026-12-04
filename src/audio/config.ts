@@ -1,12 +1,9 @@
 /**
- * config.ts — SONICDROP Protocol Constants
+ * config.ts — SONICDROP protocol and audio settings.
  *
- * ⚠️ LOCKED CONFIGURATION — approved by technical lead.
- * Do NOT change these values unless retesting on actual devices
- * confirms that a different value is necessary.
- *
+ * Wire-format values and carrier frequencies are compatibility-sensitive.
+ * Receiver analysis settings may be tuned without changing the frame format.
  * All protocol, audio, and integration modules must import from this file.
- * No hard-coded frequencies or timing values elsewhere.
  */
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -21,7 +18,7 @@ export const FSK_FREQ_1 = 2200;
 
 /**
  * Duration of each symbol (bit) in seconds.
- * 80 ms provides ~37 ms of stable FFT reading after the FFT settles (~43 ms @ fftSize 2048, 48 kHz).
+ * 80 ms is the default symbol duration; shorter presets are experimental.
  */
 export const SYMBOL_DURATION = 0.08; // 80 ms
 
@@ -94,8 +91,8 @@ export const CRC_INIT = 0xffff;
 // Receiver FFT and Timing
 // ══════════════════════════════════════════════════════════════════════════
 
-/** AnalyserNode FFT size (must be power of 2). Initial value: 2048. */
-export const FFT_SIZE = 2048;
+/** AnalyserNode FFT size: 10.7 ms per reading at 48 kHz. */
+export const FFT_SIZE = 512;
 
 /**
  * AnalyserNode smoothingTimeConstant.
@@ -105,9 +102,10 @@ export const SMOOTHING_CONSTANT = 0.1;
 
 /**
  * Number of FFT samples to take per symbol period (majority voting).
- * The receiver samples the FFT 3 times per symbol and uses the most common result.
+ * Five readings provide a majority even when one or two observations overlap
+ * symbol transitions.
  */
-export const SAMPLES_PER_SYMBOL = 3;
+export const SAMPLES_PER_SYMBOL = 5;
 
 /**
  * Receiver timeout: milliseconds of silence after preamble detection before giving up.

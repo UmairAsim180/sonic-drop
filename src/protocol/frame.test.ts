@@ -81,6 +81,16 @@ describe('buildFrame and parseFrame', () => {
     expect(parsed).toEqual({ ok: true, payload: new Uint8Array(0) });
   });
 
+  it.each([0, 1, 7, 40, MAX_PAYLOAD_BYTES])(
+    'round-trips a payload of %i bytes with CRC validation',
+    (length) => {
+      const payload = Uint8Array.from({ length }, (_, index) => (index * 37) & 0xff);
+      const parsed = parseFrame(buildFrame(payload).slice(PREAMBLE_BIT_COUNT));
+
+      expect(parsed).toEqual({ ok: true, payload });
+    },
+  );
+
   it('rejects frames with a corrupted bit (CRC mismatch)', () => {
     const frame = buildFrame(encodeText('Test'));
     const body = frame.slice(PREAMBLE_BIT_COUNT);

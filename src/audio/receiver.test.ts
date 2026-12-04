@@ -35,12 +35,16 @@ import {
 import { AcousticReceiver } from './receiver.ts';
 import { closeAudioContext } from './audioContext.ts';
 import {
+  FFT_SIZE,
   PROTOCOL_VERSION,
   RECEIVE_TIMEOUT_MS,
   SAMPLES_PER_SYMBOL,
   SYNC_MARKER,
 } from './config.ts';
 import type { ReceiveOptions } from '../types.ts';
+
+const TEST_BIN_0 = frequencyToBin(1200, FFT_SIZE, 48000);
+const TEST_BIN_1 = frequencyToBin(2200, FFT_SIZE, 48000);
 
 // ══════════════════════════════════════════════════════════════════════════
 // Mock Infrastructure
@@ -80,8 +84,10 @@ function installMockWebAudio(opts: {
   const mockStream = makeMockMediaStream(mockTracks);
 
   const mockAnalyser = {
-    fftSize: 2048,
-    frequencyBinCount: 1024,
+    fftSize: FFT_SIZE,
+    get frequencyBinCount() {
+      return this.fftSize / 2;
+    },
     smoothingTimeConstant: 0,
     getFloatFrequencyData: vi.fn((buf: Float32Array) => {
       if (opts.fftDataOverride) {
@@ -137,7 +143,7 @@ function makeOptions(overrides: Partial<ReceiveOptions> = {}): MockReceiveOption
     freq0: 1200,
     freq1: 2200,
     symbolDuration: 0.08,
-    fftSize: 2048,
+    fftSize: FFT_SIZE,
     onPreamble: vi.fn(),
     onBitsReady: vi.fn(),
     onError: vi.fn(),
@@ -540,7 +546,7 @@ describe('AcousticReceiver — preamble detection', () => {
    *   bit = 0 → bin0 is louder (by > MIN_SNR_MARGIN_DB = 3 dB)
    *   bit = 1 → bin1 is louder
    *
-   * At 48 kHz, fftSize 2048: bin0 ≈ 51, bin1 ≈ 94.
+   * At 48 kHz, fftSize 512: bin0 = 13, bin1 = 23.
    */
 
   it('fires onPreamble after ≥ 16 consecutive alternating bit pairs', async () => {
@@ -552,12 +558,12 @@ describe('AcousticReceiver — preamble detection', () => {
       fftDataOverride: (buf: Float32Array) => {
         buf.fill(-100);
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
-        // Preamble alternates by symbol; each symbol is sampled three times.
-        // With 48 kHz, fftSize 2048: bin0=51, bin1=94.
+        // Preamble alternates by symbol; each symbol is sampled five times.
+        // With 48 kHz, fftSize 512: bin0=13, bin1=23.
         if (symbolIndex % 2 === 0) {
-          buf[94] = -20; // bit 1: bin1 (freq1) is loud
+          buf[TEST_BIN_1] = -20; // bit 1: freq1 is loud
         } else {
-          buf[51] = -20; // bit 0: bin0 (freq0) is loud
+          buf[TEST_BIN_0] = -20; // bit 0: freq0 is loud
         }
         callCount++;
       },
@@ -586,9 +592,9 @@ describe('AcousticReceiver — preamble detection', () => {
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
         if (symbolIndex < 10) {
           if (symbolIndex % 2 === 0) {
-            buf[94] = -20;
+            buf[TEST_BIN_1] = -20;
           } else {
-            buf[51] = -20;
+            buf[TEST_BIN_0] = -20;
           }
         }
         // After 10 ticks: all bins equal (-100 dBFS).
@@ -613,7 +619,7 @@ describe('AcousticReceiver — preamble detection', () => {
     installMockWebAudio({
       fftDataOverride: (buf: Float32Array) => {
         buf.fill(-100);
-        buf[94] = -20; // always bin1: bit = 1 — not alternating
+        buf[TEST_BIN_1] = -20; // always freq1: bit = 1 — not alternating
       },
     });
 
@@ -636,9 +642,9 @@ describe('AcousticReceiver — preamble detection', () => {
         buf.fill(-100);
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
         if (symbolIndex % 2 === 0) {
-          buf[94] = -20;
+          buf[TEST_BIN_1] = -20;
         } else {
-          buf[51] = -20;
+          buf[TEST_BIN_0] = -20;
         }
         callCount++;
       },
@@ -678,8 +684,8 @@ describe('AcousticReceiver — SNR gating is phase-conditional', () => {
         buf.fill(-100); // equal bins → SNR margin = 0
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
         if (symbolIndex < HIGH_SNR_TICKS) {
-          if (symbolIndex % 2 === 0) buf[94] = -20; // bit 1
-          else buf[51] = -20;                      // bit 0
+          if (symbolIndex % 2 === 0) buf[TEST_BIN_1] = -20; // bit 1
+          else buf[TEST_BIN_0] = -20;                      // bit 0
         }
         // After HIGH_SNR_TICKS: all bins equal → skipped during scanning
         callCount++;
@@ -699,26 +705,24 @@ describe('AcousticReceiver — SNR gating is phase-conditional', () => {
   });
 
   it('records every low-SNR tick as a bit during frame accumulation (no dropped positions)', async () => {
-    // Plan: send preamble (high SNR), then N_FRAME_TICKS of deliberately low-SNR
-    // (equal bins). Under the old code, all low-SNR ticks were skipped and
-    // bitBuffer would contain 0 bits. Under the fix, every tick is recorded
-    // (dominantBin returns bin0 when equal → bit 0), so bitBuffer.length
-    // equals N_FRAME_TICKS exactly.
-    const PREAMBLE_TICKS = 36;
-    const N_FRAME_TICKS  = 20;
+    const headerBits = [
+      ...Array.from({ length: 32 }, (_, index) => (index % 2 === 0 ? 1 : 0)),
+      ...numberToBits(SYNC_MARKER, 16),
+      ...numberToBits(PROTOCOL_VERSION, 8),
+      ...numberToBits(1, 8),
+    ];
+    const N_FRAME_TICKS = 24;
     let callCount = 0;
 
     installMockWebAudio({
       fftDataOverride: (buf: Float32Array) => {
         buf.fill(-100); // default: equal bins
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
-        if (symbolIndex < PREAMBLE_TICKS) {
-          // High-SNR alternating preamble
-          if (symbolIndex % 2 === 0) buf[94] = -20;
-          else buf[51] = -20;
+        if (symbolIndex < headerBits.length) {
+          const bit = headerBits[symbolIndex];
+          buf[bit === 1 ? TEST_BIN_1 : TEST_BIN_0] = -20;
         }
-        // After preamble: intentionally equal bins (SNR margin = 0).
-        // During scanning these would be skipped; during frame accumulation they must not be.
+        // After the complete header, equal-bin samples are still frame positions.
         callCount++;
       },
     });
@@ -729,27 +733,19 @@ describe('AcousticReceiver — SNR gating is phase-conditional', () => {
 
     const symbolMs = opts.symbolDuration * 1000;
 
-    // Trigger preamble
-    vi.advanceTimersByTime(symbolMs * PREAMBLE_TICKS + 10);
+    vi.advanceTimersByTime(symbolMs * headerBits.length + 10);
     expect(opts.onPreamble).toHaveBeenCalledTimes(1);
 
-    // Advance exactly N_FRAME_TICKS more symbol periods
     vi.advanceTimersByTime(symbolMs * N_FRAME_TICKS);
-
-    // Trigger the receive timeout to get the bits delivered
     vi.advanceTimersByTime(10_000);
 
     expect(opts.onBitsReady).toHaveBeenCalledTimes(1);
     const bits: Uint8Array = opts.onBitsReady.mock.calls[0][0];
 
-    // Every tick must have produced a bit — no dropped positions.
-    // The low-SNR ticks start only after the preamble fires (around tick 32,
-    // since PREAMBLE_BIT_COUNT = 32). Ticks between preamble fire and
-    // callCount >= PREAMBLE_TICKS still have high-SNR alternating data, so
-    // the first several bits in the buffer may be 0 or 1. We only assert:
-    //   (a) at least N_FRAME_TICKS bits were recorded (no dropped positions), and
-    //   (b) all values are 0 or 1.
-    expect(bits.length).toBeGreaterThanOrEqual(N_FRAME_TICKS);
+    expect(bits.length).toBe(headerBits.length - 32 + N_FRAME_TICKS);
+    expect(Array.from(bits.slice(-N_FRAME_TICKS))).toEqual(
+      new Array(N_FRAME_TICKS).fill(0),
+    );
     for (const bit of bits) {
       expect(bit === 0 || bit === 1).toBe(true);
     }
@@ -758,26 +754,26 @@ describe('AcousticReceiver — SNR gating is phase-conditional', () => {
   });
 
   it('high-SNR frame bits are still correctly decoded after the fix', async () => {
-    // Verify the normal path still works: preamble + 8 known frame bits
-    // (alternating 1,0,1,0,1,0,1,0) are all recorded correctly.
-    const PREAMBLE_TICKS = 36;
     const FRAME_BITS = [1, 0, 1, 0, 1, 0, 1, 0];
+    const frameBits = [
+      ...numberToBits(SYNC_MARKER, 16),
+      ...numberToBits(PROTOCOL_VERSION, 8),
+      ...numberToBits(1, 8),
+      ...FRAME_BITS,
+      ...numberToBits(0xabcd, 16),
+    ];
+    const transmittedBits = [
+      ...Array.from({ length: 32 }, (_, index) => (index % 2 === 0 ? 1 : 0)),
+      ...frameBits,
+    ];
     let callCount = 0;
 
     installMockWebAudio({
       fftDataOverride: (buf: Float32Array) => {
         buf.fill(-100);
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
-        if (symbolIndex < PREAMBLE_TICKS) {
-          if (symbolIndex % 2 === 0) buf[94] = -20;
-          else buf[51] = -20;
-        } else {
-          const frameIdx = symbolIndex - PREAMBLE_TICKS;
-          if (frameIdx < FRAME_BITS.length) {
-            if (FRAME_BITS[frameIdx] === 1) buf[94] = -20;
-            else buf[51] = -20;
-          }
-        }
+        const bit = transmittedBits[symbolIndex] ?? 0;
+        buf[bit === 1 ? TEST_BIN_1 : TEST_BIN_0] = -20;
         callCount++;
       },
     });
@@ -788,20 +784,13 @@ describe('AcousticReceiver — SNR gating is phase-conditional', () => {
 
     const symbolMs = opts.symbolDuration * 1000;
 
-    vi.advanceTimersByTime(symbolMs * PREAMBLE_TICKS + 10);
+    vi.advanceTimersByTime(symbolMs * transmittedBits.length + 10);
     expect(opts.onPreamble).toHaveBeenCalledTimes(1);
-
-    vi.advanceTimersByTime(symbolMs * FRAME_BITS.length);
-    vi.advanceTimersByTime(10_000);
 
     expect(opts.onBitsReady).toHaveBeenCalledTimes(1);
     const bits: Uint8Array = opts.onBitsReady.mock.calls[0][0];
-
-    // The first FRAME_BITS.length values must match FRAME_BITS exactly
-    expect(bits.length).toBeGreaterThanOrEqual(FRAME_BITS.length);
-    for (let i = 0; i < FRAME_BITS.length; i++) {
-      expect(bits[i]).toBe(FRAME_BITS[i]);
-    }
+    expect(bits).toEqual(Uint8Array.from(frameBits));
+    expect(Array.from(bits.slice(32, 32 + FRAME_BITS.length))).toEqual(FRAME_BITS);
 
     receiver.stop();
   });
@@ -837,7 +826,7 @@ describe('AcousticReceiver — receive timeout', () => {
           buf.fill(-100);
           const bit =
             transmittedBits[Math.floor(sampleIndex / SAMPLES_PER_SYMBOL)] ?? 0;
-          buf[bit === 1 ? 94 : 51] = -20;
+          buf[bit === 1 ? TEST_BIN_1 : TEST_BIN_0] = -20;
           sampleIndex++;
         },
       });
@@ -858,6 +847,44 @@ describe('AcousticReceiver — receive timeout', () => {
       receiver.stop();
     },
   );
+
+  it('finds the sync marker after a one-bit acquisition offset', async () => {
+    const frameBits = [
+      ...numberToBits(SYNC_MARKER, 16),
+      ...numberToBits(PROTOCOL_VERSION, 8),
+      ...numberToBits(1, 8),
+      ...numberToBits(0x41, 8),
+      ...numberToBits(0xabcd, 16),
+    ];
+    const transmittedBits = [
+      ...Array.from({ length: 32 }, (_, index) => (index % 2 === 0 ? 1 : 0)),
+      1,
+      ...frameBits,
+    ];
+    let sampleIndex = 0;
+
+    installMockWebAudio({
+      fftDataOverride: (buf: Float32Array) => {
+        buf.fill(-100);
+        const bit =
+          transmittedBits[Math.floor(sampleIndex / SAMPLES_PER_SYMBOL)] ?? 0;
+        buf[bit === 1 ? TEST_BIN_1 : TEST_BIN_0] = -20;
+        sampleIndex++;
+      },
+    });
+
+    const opts = makeOptions();
+    const receiver = new AcousticReceiver(opts);
+    await receiver.start();
+
+    vi.advanceTimersByTime(
+      transmittedBits.length * opts.symbolDuration * 1000 + 20,
+    );
+
+    expect(opts.onBitsReady).toHaveBeenCalledTimes(1);
+    expect(opts.onBitsReady.mock.calls[0][0]).toEqual(Uint8Array.from(frameBits));
+    receiver.stop();
+  });
 
   it('delivers a complete frame immediately after its declared length arrives', async () => {
     const frameBits = [
@@ -882,7 +909,7 @@ describe('AcousticReceiver — receive timeout', () => {
         const bit = signalBit ^ (
           sampleIndex === (32 + 5) * SAMPLES_PER_SYMBOL + 1 ? 1 : 0
         );
-        buf[bit === 1 ? 94 : 51] = -20;
+        buf[bit === 1 ? TEST_BIN_1 : TEST_BIN_0] = -20;
         sampleIndex++;
       },
     });
@@ -911,8 +938,8 @@ describe('AcousticReceiver — receive timeout', () => {
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
         if (symbolIndex < PREAMBLE_TICKS) {
           // alternating preamble
-          if (symbolIndex % 2 === 0) buf[94] = -20;
-          else buf[51] = -20;
+          if (symbolIndex % 2 === 0) buf[TEST_BIN_1] = -20;
+          else buf[TEST_BIN_0] = -20;
         }
         callCount++;
       },
@@ -1017,8 +1044,8 @@ describe('AcousticReceiver.stop()', () => {
       fftDataOverride: (buf: Float32Array) => {
         buf.fill(-100);
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
-        if (symbolIndex % 2 === 0) buf[94] = -20;
-        else buf[51] = -20;
+        if (symbolIndex % 2 === 0) buf[TEST_BIN_1] = -20;
+        else buf[TEST_BIN_0] = -20;
         callCount++;
       },
     });

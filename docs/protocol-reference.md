@@ -1,6 +1,6 @@
 # SONICDROP Protocol Reference
 
-**Status:** Locked — approved by technical lead.  
+**Status:** Wire format locked; receiver analysis settings may be tuned without changing it.
 **Revision:** v1.0 (Phase 1 / Phase 2 implementation)
 
 This document defines the locked protocol contract for the team: Hafeez (encoding and decoding), Ali (audio receiver), Umair Rasheed (frontend), and the technical lead (protocol, transmitter, and integration). Do not change these values without approval from the technical lead.
@@ -69,7 +69,7 @@ Both `buildFrame()` (sender) and `parseFrame()` (receiver) must use **identical*
 |---|---|---|
 | Frequency for binary `0` | **1200 Hz** | Bell 202 standard pair |
 | Frequency for binary `1` | **2200 Hz** | 1000 Hz gap; well separated in FFT |
-| Symbol duration | **80 ms** | 0.08 s per bit |
+| Symbol duration | **80 ms default** | 60 ms and 40 ms are experimental presets |
 | Bit order | **MSB first** | Most significant bit of each byte first |
 | Byte order | **Big-endian** | For all multi-byte fields (sync marker, CRC) |
 | Amplitude ramp | **10 ms** | Linear gain fade at symbol boundaries (suppresses clicks) |
@@ -78,18 +78,30 @@ All values come from `src/audio/config.ts`.
 
 ---
 
-## 4. Receiver State Machine
+## 4. Receiver Detection and Timing
+
+The receiver uses a 512-sample FFT (about 10.7 ms of audio at 48 kHz) and takes
+five readings per symbol, combining their decisions by majority vote. Reads are
+scheduled from a monotonic clock to limit software-timer drift. After detecting
+the alternating preamble, the receiver searches bit-by-bit for the sync marker
+so it can establish the frame boundary before reading Version and Length.
+
+The shorter FFT makes faster symbols more distinguishable than the previous
+2048-sample window, which covered about 42.7 ms at 48 kHz and could span most or
+all of a 60 ms or 40 ms symbol. This is an implementation improvement, not a
+guarantee of acoustic reliability: speaker, microphone, operating-system audio
+processing, room noise, and clock differences still require two-device testing.
+
+## 5. Receiver State Machine
 
 ```
 SCANNING   →  accumulate bits, check for 16+ consecutive alternating pairs
                        │
               [preamble found]
                        │
-SYNCING    →  read next 16 bits, check for 0x16F3
-           │            │
-      [not 0x16F3]  [0x16F3 found]
-           │            │
-     SCANNING       RECEIVING
+SYNCING    →  slide a 16-bit window until 0x16F3 is found
+                       │
+                  RECEIVING
                        │
               read Version (8) + Length (8) + Payload (Length×8) + CRC (16)
                        │
@@ -106,7 +118,7 @@ It reads Length first (after Version), then knows exactly how many more bits to 
 
 ---
 
-## 5. What `buildFrame()` Must Return
+## 6. What `buildFrame()` Must Return
 
 The protocol layer's `buildFrame(payload: Uint8Array): Uint8Array` must return a **flat `Uint8Array` of bits** where every element is either `0` or `1`.
 
@@ -127,11 +139,11 @@ This flat bit array is passed directly to `transmitBits()`.
 
 ---
 
-## 6. What `parseFrame()` Must Accept and Return
+## 7. What `parseFrame()` Must Accept and Return
 
 The audio layer passes the reconstructed bit stream (a flat `Uint8Array` of `0`s and `1`s) to `parseFrame()`. The function must:
 
-1. Search for the preamble window, then the sync marker `0x16F3`.
+1. Search for the sync marker `0x16F3`.
 2. Read Version, Length, Payload, and CRC-16.
 3. Validate CRC.
 4. Return a discriminated union (defined in `src/types.ts`):
@@ -147,7 +159,7 @@ type ParseResult =
 
 ---
 
-## 7. Shared Constants — Where to Import From
+## 8. Shared Constants — Where to Import From
 
 | Constant | File | Value |
 |---|---|---|
@@ -160,7 +172,7 @@ type ParseResult =
 | `PROTOCOL_VERSION` | `src/audio/config.ts` | 0x01 |
 | `CRC_POLY` | `src/audio/config.ts` | 0x1021 |
 | `CRC_INIT` | `src/audio/config.ts` | 0xFFFF |
-| `FFT_SIZE` | `src/audio/config.ts` | 2048 |
+| `FFT_SIZE` | `src/audio/config.ts` | 512 |
 | `MAX_PAYLOAD_BYTES` | `src/audio/config.ts` | 255 |
 | `TransferState` | `src/types.ts` | — |
 | `ParseResult` | `src/types.ts` | — |
@@ -169,7 +181,15 @@ type ParseResult =
 
 ---
 
-## 8. Known Test Vector (CRC Verification)
+## 9. Version Field Recommendation
+
+Keep the 8-bit Version field. It lets a receiver reject frames whose field
+layout or interpretation belongs to an unsupported protocol revision. Removing
+it saves only 8 symbols: 0.64 seconds at 80 ms, 0.48 seconds at 60 ms, or 0.32
+seconds at 40 ms. Removal changes both the field offsets and the CRC input, so
+it would be a wire-format change incompatible with existing versioned frames.
+
+## 10. Known Test Vector (CRC Verification)
 
 Use this to verify that your CRC-16/CCITT-FALSE implementation is correct before integrating:
 
@@ -185,7 +205,7 @@ Frame for `"Hi"` CRC input: `[0x01, 0x02, 0x48, 0x69]` (version + length + paylo
 
 ---
 
-## 9. Important Rules
+## 11. Important Rules
 
 1. Import all protocol constants from `src/audio/config.ts`. Do not hard-code frequencies, timing, or CRC parameters anywhere else.
 2. Import `ParseResult`, `TransferState`, `ReceiveOptions`, and `TransmitOptions` from `src/types.ts`.

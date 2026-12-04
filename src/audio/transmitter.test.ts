@@ -127,7 +127,7 @@ describe('protocol config invariants', () => {
     expect(PROTOCOL_VERSION).toBe(0x01);
     expect(CRC_POLY).toBe(0x1021);
     expect(CRC_INIT).toBe(0xffff);
-    expect(FFT_SIZE).toBe(2048);
+    expect(FFT_SIZE).toBe(512);
     expect(FFT_SIZE & (FFT_SIZE - 1)).toBe(0);
     expect(MAX_PAYLOAD_BYTES).toBe(255);
     expect(DEFAULT_TX_VOLUME).toBeGreaterThanOrEqual(MIN_TX_VOLUME);

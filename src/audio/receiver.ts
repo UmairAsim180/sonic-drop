@@ -29,7 +29,9 @@
  *    the preamble or frame accumulation.
  *  - FFT samples are scheduled against an absolute monotonic-clock timeline at
  *    symbolDuration / SAMPLES_PER_SYMBOL intervals to avoid cumulative timer drift.
- *    Samples within each symbol are combined by majority vote.
+ *    Five samples per symbol are combined by majority vote.
+ *  - Sync detection slides across received bits after the preamble, allowing
+ *    the receiver to recover the frame boundary if acquisition ends a bit early.
  *  - `start()` is async and returns a Promise that resolves once the microphone
  *    stream is active, or rejects if permission is denied / no mic available.
  *  - `stop()` is synchronous, immediately halts the sampling loop, and releases
@@ -63,7 +65,7 @@ import type { ReceiveOptions } from '../types.ts';
  * sample is counted as a valid bit.  Samples below this threshold are skipped
  * (the receiver stays in its current state without advancing the bit buffer).
  *
- * Rationale: at 80 ms/symbol the FFT has ample time to settle, but room noise
+ * Rationale: even with a shorter FFT window, room noise
  * can produce nearly equal energy at both bins. Requiring ≥ 3 dB separation
  * discards ambiguous samples without being so strict that it throws away real
  * data on quiet speakers. This value may need field tuning.
@@ -138,7 +140,7 @@ export class AcousticReceiver {
   private samplesInSymbol = 0;
   private sampleVotes: (0 | 1)[] = [];
   private expectedFrameBitCount: number | null = null;
-  private syncMarkerValid: boolean | null = null;
+  private syncMarkerValid = false;
 
   // ── FFT buffer (allocated in start(), sized to fftSize / 2) ───────────
   private fftBuffer: Float32Array<ArrayBuffer> | null = null;
@@ -276,7 +278,7 @@ export class AcousticReceiver {
   // ══════════════════════════════════════════════════════════════════════
 
   /**
-   * Reads one FFT snapshot. Three snapshots are combined into one symbol bit.
+   * Reads one FFT snapshot. Five snapshots are combined into one symbol bit.
    *
    * SNR gating applies only during 'scanning':
    *   - During 'scanning': a low-SNR sample is skipped entirely. Random room
@@ -409,7 +411,7 @@ export class AcousticReceiver {
     // The preamble bits themselves are not part of the frame.
     this.bitBuffer = [];
     this.expectedFrameBitCount = null;
-    this.syncMarkerValid = null;
+    this.syncMarkerValid = false;
 
     // Notify the integration layer so the UI can show 'receiving'.
     this.options.onPreamble();
@@ -434,34 +436,40 @@ export class AcousticReceiver {
   private _accumulateFrameBit(bit: 0 | 1): void {
     this.bitBuffer.push(bit);
 
-    if (
-      this.syncMarkerValid === null &&
-      this.bitBuffer.length >= FRAME_SYNC_BITS
-    ) {
-      let syncMarker = 0;
-      for (let i = 0; i < FRAME_SYNC_BITS; i++) {
-        syncMarker = (syncMarker << 1) | this.bitBuffer[i];
+    if (this.phase === 'syncing' && !this.syncMarkerValid) {
+      if (this.bitBuffer.length >= FRAME_SYNC_BITS) {
+        let syncMarker = 0;
+        const syncStart = this.bitBuffer.length - FRAME_SYNC_BITS;
+        for (let i = syncStart; i < this.bitBuffer.length; i++) {
+          syncMarker = (syncMarker << 1) | this.bitBuffer[i];
+        }
+
+        if (syncMarker === SYNC_MARKER) {
+          this.syncMarkerValid = true;
+          this.bitBuffer = this.bitBuffer.slice(syncStart);
+        } else {
+          this.bitBuffer.shift();
+        }
       }
-      this.syncMarkerValid = syncMarker === SYNC_MARKER;
+
+      if (!this.syncMarkerValid) return;
     }
 
     if (this.phase === 'syncing' && this.bitBuffer.length >= FRAME_HEADER_BITS) {
       this.phase = 'receiving';
-      if (this.syncMarkerValid) {
-        const lengthOffset = FRAME_SYNC_BITS + FRAME_VERSION_BITS;
-        let payloadLength = 0;
-        for (let i = 0; i < FRAME_LENGTH_BITS; i++) {
-          payloadLength = (payloadLength << 1) | this.bitBuffer[lengthOffset + i];
-        }
-
-        const boundedPayloadLength = Math.min(payloadLength, MAX_PAYLOAD_BYTES);
-        this.expectedFrameBitCount = FRAME_FIXED_BITS + boundedPayloadLength * 8;
-        const remainingBits = this.expectedFrameBitCount - this.bitBuffer.length;
-        this._armReceiveTimeout(
-          remainingBits * this.options.symbolDuration * 1000 * 1.25 +
-            RECEIVE_TIMEOUT_MS,
-        );
+      const lengthOffset = FRAME_SYNC_BITS + FRAME_VERSION_BITS;
+      let payloadLength = 0;
+      for (let i = 0; i < FRAME_LENGTH_BITS; i++) {
+        payloadLength = (payloadLength << 1) | this.bitBuffer[lengthOffset + i];
       }
+
+      const boundedPayloadLength = Math.min(payloadLength, MAX_PAYLOAD_BYTES);
+      this.expectedFrameBitCount = FRAME_FIXED_BITS + boundedPayloadLength * 8;
+      const remainingBits = this.expectedFrameBitCount - this.bitBuffer.length;
+      this._armReceiveTimeout(
+        remainingBits * this.options.symbolDuration * 1000 * 1.25 +
+          RECEIVE_TIMEOUT_MS,
+      );
     }
 
     if (
