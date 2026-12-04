@@ -156,13 +156,16 @@ export default function ReceivePanel({
               <option key={opt} value={opt}>
                 {Math.round(opt * 1000)} ms{' '}
                 {opt === 0.04
-                  ? '(Fast, Default)'
+                  ? '(Fast)'
                   : opt === 0.06
-                    ? '(Balanced)'
+                    ? '(Balanced, Default)'
                     : '(Reliable fallback)'}
               </option>
             ))}
           </select>
+          <p className="text-xs text-text-muted">
+            Set the same speed on the sending device.
+          </p>
         </div>
       </div>
 

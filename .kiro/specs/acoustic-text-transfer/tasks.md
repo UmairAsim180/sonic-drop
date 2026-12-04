@@ -239,7 +239,7 @@ Each task must be completed and manually verified before the next dependent task
 - [ ] Repeat 5 times. Record: device models, browsers, volume setting, distance (cm), room description, success/fail per attempt.
 - [ ] If any attempt fails:
   1. Check the console for detected bit sequences.
-  2. Try the supported fallback symbol durations: 0.06 s, then 0.08 s.
+  2. Try the supported faster symbol durations: 0.06 s, then 0.04 s.
   3. Try increasing `FFT_SIZE` to 4096.
   4. Try reducing microphone distance.
   5. Document every change made.

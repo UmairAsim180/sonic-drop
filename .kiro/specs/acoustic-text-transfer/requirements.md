@@ -37,7 +37,7 @@ No Wi-Fi, Bluetooth, NFC, or internet connection carries the message itself.
 - **FR-3.1** The audio layer must accept a flat array of bits from the integration layer and produce a continuous audio signal through the device speaker.
 - **FR-3.2** Binary `0` must be represented by a tone at **1200 Hz** (starting value; tune through testing).
 - **FR-3.3** Binary `1` must be represented by a tone at **2200 Hz** (starting value; tune through testing).
-- **FR-3.4** Each symbol (bit) must use the selected fixed duration: 40 ms by default, with 60 ms and 80 ms fallback options. The sender and receiver must use the same selection.
+- **FR-3.4** Each symbol (bit) must use the selected fixed duration: 60 ms by default, with 40 ms and 80 ms options. Both devices must use the same selection.
 - **FR-3.5** The transition between symbols must be instantaneous (hard FSK switching via `OscillatorNode` frequency changes on the `AudioContext` timeline).
 - **FR-3.6** The audio layer must signal to the integration layer when transmission starts and when it ends.
 - **FR-3.7** The transmitted signal must use the browser `AudioContext` and `OscillatorNode`; no external audio library is permitted unless a proven limitation makes this impossible.

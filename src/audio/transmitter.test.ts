@@ -118,7 +118,7 @@ describe('protocol config invariants', () => {
     expect(FSK_FREQ_0).toBe(1200);
     expect(FSK_FREQ_1).toBe(2200);
     expect(FSK_FREQ_0).not.toBe(FSK_FREQ_1);
-    expect(SYMBOL_DURATION).toBe(0.04);
+    expect(SYMBOL_DURATION).toBe(0.06);
     expect(SYMBOL_DURATION).toBeGreaterThanOrEqual(2 * SYMBOL_FADE_TIME);
     expect(PREAMBLE_BIT_COUNT).toBe(32);
     expect(PREAMBLE_THRESHOLD).toBe(16);
@@ -127,9 +127,11 @@ describe('protocol config invariants', () => {
     expect(PROTOCOL_VERSION).toBe(0x01);
     expect(CRC_POLY).toBe(0x1021);
     expect(CRC_INIT).toBe(0xffff);
-    expect(FFT_SIZE).toBe(512);
+    expect(FFT_SIZE).toBe(2048);
     expect(FFT_SIZE & (FFT_SIZE - 1)).toBe(0);
     expect(MAX_PAYLOAD_BYTES).toBe(255);
+    expect(DEFAULT_TX_VOLUME).toBe(0.15);
+    expect(MAX_TX_VOLUME).toBe(0.75);
     expect(DEFAULT_TX_VOLUME).toBeGreaterThanOrEqual(MIN_TX_VOLUME);
     expect(DEFAULT_TX_VOLUME).toBeLessThanOrEqual(MAX_TX_VOLUME);
     expect(SYMBOL_DURATION_OPTIONS).toEqual([0.04, 0.06, 0.08]);
@@ -139,8 +141,8 @@ describe('protocol config invariants', () => {
 describe('getTransmitDuration', () => {
   it('computes duration using default and custom symbol durations', () => {
     expect(getTransmitDuration(0)).toBe(0);
-    expect(getTransmitDuration(10)).toBeCloseTo(0.4);
-    expect(getTransmitDuration(96)).toBeCloseTo(3.84);
+    expect(getTransmitDuration(10)).toBeCloseTo(0.6);
+    expect(getTransmitDuration(96)).toBeCloseTo(5.76);
     expect(getTransmitDuration(10, 0.1)).toBeCloseTo(1.0);
     for (const duration of SYMBOL_DURATION_OPTIONS) {
       expect(getTransmitDuration(10, duration)).toBeCloseTo(duration * 10);
@@ -149,7 +151,7 @@ describe('getTransmitDuration', () => {
 });
 
 describe('transmitBits default speed', () => {
-  it('uses the configured 40 ms symbol duration when none is provided', async () => {
+  it('uses the configured 60 ms symbol duration when none is provided', async () => {
     const { mockOscillator } = installMockAudioContext({ state: 'running' });
     const bits = new Uint8Array([1, 0]);
 
@@ -161,6 +163,43 @@ describe('transmitBits default speed', () => {
       expectedStart + bits.length * SYMBOL_DURATION + 0.02,
       6,
     );
+  });
+});
+
+describe('transmitBits volume levels', () => {
+  it('reports the configured gain and estimated output peak', async () => {
+    installMockAudioContext({ state: 'running' });
+    const diagnostics = vi
+      .spyOn(console, 'info')
+      .mockImplementation(() => undefined);
+
+    await transmitBits(new Uint8Array([1]));
+
+    expect(diagnostics).toHaveBeenCalledWith(
+      expect.stringContaining('gain=15% (0.15 linear)'),
+    );
+    expect(diagnostics).toHaveBeenCalledWith(
+      expect.stringContaining('estimated post-gain peak=0.150 (-16.5 dBFS)'),
+    );
+    expect(diagnostics).toHaveBeenCalledWith(
+      expect.stringContaining('digital clipping=not expected before device output'),
+    );
+  });
+
+  it.each([0.1, 0.15, 0.2, 0.25, 0.35, 0.5, 0.75])(
+    'schedules the requested linear gain at %s',
+    async (volume) => {
+      const { gainRamps } = installMockAudioContext({ state: 'running' });
+      await transmitBits(new Uint8Array([1]), { volume });
+      expect(gainRamps.some((ramp) => ramp.value === volume)).toBe(true);
+    },
+  );
+
+  it('rejects output gain above the 75% safety ceiling', async () => {
+    installMockAudioContext({ state: 'running' });
+    await expect(
+      transmitBits(new Uint8Array([1]), { volume: MAX_TX_VOLUME + 0.01 }),
+    ).rejects.toThrow(/volume must be between/i);
   });
 });
 

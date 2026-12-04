@@ -162,6 +162,7 @@ export default function SendPanel({
             onChange={(e) => onVolumeChange(Number(e.target.value))}
             className="w-full accent-primary disabled:opacity-50"
           />
+          <p className="text-xs text-text-muted">Starts at 15%; app output is capped at 75%.</p>
         </div>
 
         <div className="space-y-1.5">
@@ -182,13 +183,16 @@ export default function SendPanel({
               <option key={opt} value={opt}>
                 {Math.round(opt * 1000)} ms{' '}
                 {opt === 0.04
-                  ? '(Fast, Default)'
+                  ? '(Fast)'
                   : opt === 0.06
-                    ? '(Balanced)'
+                    ? '(Balanced, Default)'
                     : '(Reliable fallback)'}
               </option>
             ))}
           </select>
+          <p className="text-xs text-text-muted">
+            Set the same speed on the receiving device.
+          </p>
         </div>
       </div>
 
@@ -281,7 +285,7 @@ export default function SendPanel({
           <line x1="12" y1="8" x2="12" y2="12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           <line x1="12" y1="16" x2="12.01" y2="16" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
         </svg>
-        Position the receiving device nearby, turn your volume up, and keep the room quiet for best results.
+        Start at 15% Tone Volume and adjust gradually. Keep devices nearby, and avoid speaker or system volume levels that sound distorted.
       </p>
     </section>
   )

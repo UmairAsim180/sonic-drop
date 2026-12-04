@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DEBUG_AUDIO,
   DEFAULT_TX_VOLUME,
   FFT_SIZE,
   FSK_FREQ_0,
@@ -195,6 +196,11 @@ export function useTransferController() {
         if (!mountedRef.current) return;
 
         const parsed = parseFrame(bits);
+        if (DEBUG_AUDIO) {
+          console.info(
+            `[SONICDROP RX] Frame bits=${bits.length} | parse=${parsed.ok ? `OK (${parsed.payload.length}B payload, CRC valid)` : `FAIL (${parsed.reason})`}`,
+          );
+        }
         if (!parsed.ok) {
           setReceivedMessage(null);
           setErrorMessage(formatParseError(parsed.reason));

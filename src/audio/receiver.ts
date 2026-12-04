@@ -29,7 +29,7 @@
  *    the preamble or frame accumulation.
  *  - FFT samples are scheduled against an absolute monotonic-clock timeline at
  *    symbolDuration / SAMPLES_PER_SYMBOL intervals to avoid cumulative timer drift.
- *    Five samples per symbol are combined by majority vote.
+ *    The configured samples per symbol are combined by majority vote.
  *  - Sync detection slides across received bits after the preamble, allowing
  *    the receiver to recover the frame boundary if acquisition ends a bit early.
  *  - `start()` is async and returns a Promise that resolves once the microphone
@@ -46,6 +46,7 @@ import {
   configureAnalyser,
 } from './fftAnalyser.ts';
 import {
+  DEBUG_AUDIO,
   SMOOTHING_CONSTANT,
   PREAMBLE_BIT_COUNT,
   PREAMBLE_THRESHOLD,
@@ -139,11 +140,22 @@ export class AcousticReceiver {
   private nextSampleAt: number | null = null;
   private samplesInSymbol = 0;
   private sampleVotes: (0 | 1)[] = [];
+  private sampleMargins: number[] = [];
+  private sampleInputPeaks: number[] = [];
+  private sampleClippedRuns: number[] = [];
+  private debugBitCount = 0;
+  private debugBitChunk: string[] = [];
+  private debugMarginTotal = 0;
+  private debugZeroCount = 0;
+  private debugOneCount = 0;
+  private debugInputPeak = 0;
+  private debugClippedRun = 0;
   private expectedFrameBitCount: number | null = null;
   private syncMarkerValid = false;
 
   // ── FFT buffer (allocated in start(), sized to fftSize / 2) ───────────
   private fftBuffer: Float32Array<ArrayBuffer> | null = null;
+  private timeDomainBuffer: Float32Array<ArrayBuffer> | null = null;
 
   // ── Computed FFT bin indices for the two FSK frequencies ───────────────
   // Computed after AudioContext is created (sampleRate is not known until then).
@@ -234,6 +246,7 @@ export class AcousticReceiver {
         this.options.fftSize,
         SMOOTHING_CONSTANT,
       );
+      this.timeDomainBuffer = new Float32Array(this.options.fftSize);
 
       this.sourceNode.connect(this.analyserNode);
       // Intentionally NOT connecting analyserNode to destination:
@@ -248,16 +261,44 @@ export class AcousticReceiver {
       this.bitBuffer = [];
       this.preambleWindow = [];
       this.preambleDetected = false;
+      this.sampleVotes = [];
+      this.sampleMargins = [];
+      this.sampleInputPeaks = [];
+      this.sampleClippedRuns = [];
+      this.samplesInSymbol = 0;
+      this.debugBitCount = 0;
+      this.debugBitChunk = [];
+      this.debugMarginTotal = 0;
+      this.debugZeroCount = 0;
+      this.debugOneCount = 0;
+      this.debugInputPeak = 0;
+      this.debugClippedRun = 0;
+      this.expectedFrameBitCount = null;
+      this.syncMarkerValid = false;
       this.phase = 'scanning';
 
       // ── 6. Start the sampling loop ────────────────────────────────────
       this.sampleIntervalMs =
         (this.options.symbolDuration * 1000) / SAMPLES_PER_SYMBOL;
       this.nextSampleAt = performance.now() + this.sampleIntervalMs;
+
+      if (DEBUG_AUDIO) {
+        console.info(
+          `[SONICDROP RX] Mic active | sampleRate=${sampleRate} Hz | fftSize=${this.options.fftSize} | ` +
+            `fft=${this.analyserNode.fftSize}/${this.fftBuffer.length} bins | ` +
+            `bins=[${this.bin0} (${this.options.freq0}Hz), ${this.bin1} (${this.options.freq1}Hz)] | ` +
+            `symbol=${Math.round(this.options.symbolDuration * 1000)}ms (${SAMPLES_PER_SYMBOL}x${this.sampleIntervalMs.toFixed(1)}ms) | ` +
+            `mic=${this._getMicrophoneSummary()}`,
+        );
+      }
+
       this._scheduleNextSample();
     } catch (err) {
       const error = toError(err, 'AcousticReceiver.start() failed');
       this._cleanup();
+      if (DEBUG_AUDIO) {
+        console.error(`[SONICDROP RX] Microphone start failed: ${error.message}`);
+      }
       this.options.onError(error);
       throw error;
     }
@@ -278,7 +319,7 @@ export class AcousticReceiver {
   // ══════════════════════════════════════════════════════════════════════
 
   /**
-   * Reads one FFT snapshot. Five snapshots are combined into one symbol bit.
+   * Reads one FFT snapshot. The configured snapshots are combined into one bit.
    *
    * SNR gating applies only during 'scanning':
    *   - During 'scanning': a low-SNR sample is skipped entirely. Random room
@@ -298,8 +339,30 @@ export class AcousticReceiver {
 
     // ── Read FFT magnitudes ───────────────────────────────────────────
     analyser.getFloatFrequencyData(fftData);
+    if (DEBUG_AUDIO && this.timeDomainBuffer) {
+      analyser.getFloatTimeDomainData(this.timeDomainBuffer);
+      let peak = 0;
+      let currentNearFullScaleRun = 0;
+      let maxNearFullScaleRun = 0;
+      for (const sample of this.timeDomainBuffer) {
+        const absoluteSample = Math.abs(sample);
+        peak = Math.max(peak, absoluteSample);
+        if (absoluteSample >= 0.999) {
+          currentNearFullScaleRun++;
+          maxNearFullScaleRun = Math.max(
+            maxNearFullScaleRun,
+            currentNearFullScaleRun,
+          );
+        } else {
+          currentNearFullScaleRun = 0;
+        }
+      }
+      this.sampleInputPeaks.push(peak);
+      this.sampleClippedRuns.push(maxNearFullScaleRun);
+    }
 
     const margin = snrMargin(fftData, [this.bin0, this.bin1]);
+    this.sampleMargins.push(margin);
     if (this.phase === 'scanning' && margin >= MIN_SNR_MARGIN_DB) {
       this.sampleVotes.push(
         dominantBin(fftData, [this.bin0, this.bin1]) === this.bin1 ? 1 : 0,
@@ -314,12 +377,32 @@ export class AcousticReceiver {
     if (this.samplesInSymbol < SAMPLES_PER_SYMBOL) return;
 
     const votes = this.sampleVotes;
+    this._commitSampleGroup(votes);
+  }
+
+  private _commitSampleGroup(votes: (0 | 1)[]): void {
+    const margins = this.sampleMargins;
+    const inputPeak = this.sampleInputPeaks.reduce(
+      (peak, samplePeak) => Math.max(peak, samplePeak),
+      0,
+    );
+    const clippedRun = this.sampleClippedRuns.reduce(
+      (longestRun, sampleRun) => Math.max(longestRun, sampleRun),
+      0,
+    );
     this.sampleVotes = [];
+    this.sampleMargins = [];
+    this.sampleInputPeaks = [];
+    this.sampleClippedRuns = [];
     this.samplesInSymbol = 0;
     if (votes.length === 0) return;
 
     const ones = votes.filter((bit) => bit === 1).length;
     const bit: 0 | 1 = ones > votes.length / 2 ? 1 : 0;
+    const averageMargin =
+      margins.reduce((total, sampleMargin) => total + sampleMargin, 0) /
+      Math.max(1, margins.length);
+    this._recordDebugBit(bit, averageMargin, inputPeak, clippedRun);
 
     // ── State machine ─────────────────────────────────────────────────
     switch (this.phase) {
@@ -414,6 +497,9 @@ export class AcousticReceiver {
     this.syncMarkerValid = false;
 
     // Notify the integration layer so the UI can show 'receiving'.
+    if (DEBUG_AUDIO) {
+      console.info('[SONICDROP RX] Preamble detected');
+    }
     this.options.onPreamble();
 
     // Allow time to receive the fixed header, then use its length field to set
@@ -447,6 +533,11 @@ export class AcousticReceiver {
         if (syncMarker === SYNC_MARKER) {
           this.syncMarkerValid = true;
           this.bitBuffer = this.bitBuffer.slice(syncStart);
+          if (DEBUG_AUDIO) {
+            console.info(
+              `[SONICDROP RX] Sync marker detected at bit offset ${syncStart}`,
+            );
+          }
         } else {
           this.bitBuffer.shift();
         }
@@ -457,6 +548,10 @@ export class AcousticReceiver {
 
     if (this.phase === 'syncing' && this.bitBuffer.length >= FRAME_HEADER_BITS) {
       this.phase = 'receiving';
+      let version = 0;
+      for (let i = 0; i < FRAME_VERSION_BITS; i++) {
+        version = (version << 1) | this.bitBuffer[FRAME_SYNC_BITS + i];
+      }
       const lengthOffset = FRAME_SYNC_BITS + FRAME_VERSION_BITS;
       let payloadLength = 0;
       for (let i = 0; i < FRAME_LENGTH_BITS; i++) {
@@ -465,6 +560,15 @@ export class AcousticReceiver {
 
       const boundedPayloadLength = Math.min(payloadLength, MAX_PAYLOAD_BYTES);
       this.expectedFrameBitCount = FRAME_FIXED_BITS + boundedPayloadLength * 8;
+
+      if (DEBUG_AUDIO) {
+        console.info(
+          `[SONICDROP RX] Sync=0x${SYNC_MARKER.toString(16).toUpperCase()} | ` +
+            `Version=0x${version.toString(16).padStart(2, '0')} | Length=${payloadLength}B | ` +
+            `Expected=${this.expectedFrameBitCount} bits`,
+        );
+      }
+
       const remainingBits = this.expectedFrameBitCount - this.bitBuffer.length;
       this._armReceiveTimeout(
         remainingBits * this.options.symbolDuration * 1000 * 1.25 +
@@ -479,6 +583,12 @@ export class AcousticReceiver {
       this.phase = 'done';
       this._clearSamplingInterval();
       this._clearReceiveTimeout();
+      if (DEBUG_AUDIO) {
+        console.info(
+          `[SONICDROP RX] Frame collected: ${this.bitBuffer.length}/${this.expectedFrameBitCount} bits | ` +
+            `payload=${Math.max(0, this.bitBuffer.length - FRAME_HEADER_BITS - FRAME_CRC_BITS)} bits`,
+        );
+      }
       this.options.onBitsReady(
         new Uint8Array(this.bitBuffer.slice(0, this.expectedFrameBitCount)),
       );
@@ -500,10 +610,32 @@ export class AcousticReceiver {
     if (this.phase === 'done' || this.phase === 'idle') return;
     this.phase = 'done';
 
+    if (DEBUG_AUDIO) {
+      console.warn(
+        `[SONICDROP RX] Receive timeout | syncFound=${this.syncMarkerValid} | collectedBits=${this.bitBuffer.length}`,
+      );
+    }
+
     this._clearSamplingInterval();
     this.options.onBitsReady(new Uint8Array(this.bitBuffer));
     // We do NOT call stop() here: the integration layer calls stop() after
     // it has handled the bits. This keeps cleanup responsibility in one place.
+  }
+
+  private _failForSamplingGap(missedIntervals: number): void {
+    const failedPhase = this.phase;
+    this.phase = 'done';
+    this._clearSamplingInterval();
+    this._clearReceiveTimeout();
+
+    if (DEBUG_AUDIO) {
+      console.warn(
+        `[SONICDROP RX] Frame abandoned: skipped ${missedIntervals} FFT slots across a symbol boundary ` +
+          `(phase=${failedPhase}, collectedBits=${this.bitBuffer.length})`,
+      );
+    }
+
+    this.options.onBitsReady(new Uint8Array(this.bitBuffer));
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -517,7 +649,70 @@ export class AcousticReceiver {
     }
     this.nextSampleAt = null;
     this.sampleVotes = [];
+    this.sampleMargins = [];
+    this.sampleInputPeaks = [];
+    this.sampleClippedRuns = [];
     this.samplesInSymbol = 0;
+  }
+
+  private _recordDebugBit(
+    bit: 0 | 1,
+    margin: number,
+    inputPeak: number,
+    clippedRun: number,
+  ): void {
+    if (!DEBUG_AUDIO) return;
+
+    this.debugBitCount++;
+    this.debugBitChunk.push(String(bit));
+    this.debugMarginTotal += margin;
+    this.debugZeroCount += bit === 0 ? 1 : 0;
+    this.debugOneCount += bit === 1 ? 1 : 0;
+    this.debugInputPeak = Math.max(this.debugInputPeak, inputPeak);
+    this.debugClippedRun = Math.max(this.debugClippedRun, clippedRun);
+    if (this.debugBitCount % 16 !== 0) return;
+
+    const averageMargin = this.debugMarginTotal / this.debugBitChunk.length;
+    const inputPeakDbfs =
+      this.debugInputPeak > 0
+        ? 20 * Math.log10(this.debugInputPeak)
+        : Number.NEGATIVE_INFINITY;
+    const saturationStatus =
+      this.debugClippedRun >= 3
+        ? 'possible flat-top clipping'
+        : this.debugInputPeak >= 0.98
+          ? 'near full-scale; clipping unconfirmed'
+          : 'not indicated';
+    console.info(
+      `[SONICDROP RX] Audio bits ${this.debugBitCount - 15}-${this.debugBitCount}: ` +
+        `${this.debugBitChunk.join('')} | tones=${this.options.freq0}Hz:${this.debugZeroCount},` +
+        `${this.options.freq1}Hz:${this.debugOneCount} | avg bin margin=${averageMargin.toFixed(1)}dB | ` +
+        `mic peak=${this.debugInputPeak.toFixed(3)} (${inputPeakDbfs.toFixed(1)}dBFS) | ` +
+        `saturation=${saturationStatus}`,
+    );
+    this.debugBitChunk = [];
+    this.debugMarginTotal = 0;
+    this.debugZeroCount = 0;
+    this.debugOneCount = 0;
+    this.debugInputPeak = 0;
+    this.debugClippedRun = 0;
+  }
+
+  private _getMicrophoneSummary(): string {
+    const track = this.mediaStream?.getAudioTracks()[0];
+    if (!track) return 'audio track unavailable';
+
+    const settings = track.getSettings();
+    const details = [
+      settings.sampleRate ? `trackRate=${settings.sampleRate}` : null,
+      settings.channelCount ? `channels=${settings.channelCount}` : null,
+      `agc=${settings.autoGainControl ?? 'unknown'}`,
+      `echoCancellation=${settings.echoCancellation ?? 'unknown'}`,
+      `noiseSuppression=${settings.noiseSuppression ?? 'unknown'}`,
+      `state=${track.readyState}`,
+      track.muted ? 'muted' : 'unmuted',
+    ].filter((detail): detail is string => detail !== null);
+    return details.join(',');
   }
 
   private _clearReceiveTimeout(): void {
@@ -545,6 +740,7 @@ export class AcousticReceiver {
     this.sourceNode = null;
     this.analyserNode = null;
     this.fftBuffer = null;
+    this.timeDomainBuffer = null;
     // We do NOT close the shared AudioContext here — it is owned by
     // audioContext.ts and may be reused by the transmitter.
     this.audioContext = null;
@@ -569,7 +765,7 @@ export class AcousticReceiver {
     this.samplingTimerId = setTimeout(() => {
       this.samplingTimerId = null;
       this._sample();
-      if (this.stopped || this.phase === 'done') return;
+      if (this.stopped || this.nextSampleAt === null) return;
 
       let nextSampleAt = scheduledAt + this.sampleIntervalMs;
       const now = performance.now();
@@ -577,14 +773,32 @@ export class AcousticReceiver {
         const missedIntervals =
           Math.floor((now - nextSampleAt) / this.sampleIntervalMs) + 1;
         nextSampleAt += missedIntervals * this.sampleIntervalMs;
-        const samplesToBoundary =
-          (SAMPLES_PER_SYMBOL -
-            ((this.samplesInSymbol + missedIntervals) % SAMPLES_PER_SYMBOL)) %
-          SAMPLES_PER_SYMBOL;
-        nextSampleAt += samplesToBoundary * this.sampleIntervalMs;
-        this.sampleVotes = [];
-        this.samplesInSymbol = 0;
+
+        const samplesUntilBoundary =
+          SAMPLES_PER_SYMBOL - this.samplesInSymbol;
+        if (missedIntervals <= samplesUntilBoundary) {
+          this.samplesInSymbol += missedIntervals;
+          if (this.samplesInSymbol === SAMPLES_PER_SYMBOL) {
+            this._commitSampleGroup(this.sampleVotes);
+          }
+        } else if (this.phase === 'scanning') {
+          const samplesToBoundary =
+            (SAMPLES_PER_SYMBOL -
+              ((this.samplesInSymbol + missedIntervals) % SAMPLES_PER_SYMBOL)) %
+            SAMPLES_PER_SYMBOL;
+          nextSampleAt += samplesToBoundary * this.sampleIntervalMs;
+          this.sampleVotes = [];
+          this.sampleMargins = [];
+          this.sampleInputPeaks = [];
+          this.sampleClippedRuns = [];
+          this.samplesInSymbol = 0;
+          this.preambleWindow = [];
+        } else {
+          this._failForSamplingGap(missedIntervals);
+          return;
+        }
       }
+      if (this.stopped || this.nextSampleAt === null) return;
       this.nextSampleAt = nextSampleAt;
       this._scheduleNextSample();
     }, Math.max(0, scheduledAt - performance.now()));

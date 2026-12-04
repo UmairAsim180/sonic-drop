@@ -79,7 +79,7 @@ export interface TransmitOptions {
   freq1?: number;
   /** Duration of each symbol in seconds (default from config.ts) */
   symbolDuration?: number;
-  /** Output gain in [0.05, 1.0] (default from config.ts) */
+  /** Linear output gain in [0.05, 0.75] (default from config.ts) */
   volume?: number;
   /** Callback invoked immediately before audio starts */
   onStart?: () => void;

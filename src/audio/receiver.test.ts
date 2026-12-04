@@ -54,13 +54,26 @@ const TEST_BIN_1 = frequencyToBin(2200, FFT_SIZE, 48000);
 
 /** Minimal mock for a MediaStreamTrack */
 function makeMockTrack() {
-  return { stop: vi.fn(), kind: 'audio' };
+  return {
+    stop: vi.fn(),
+    getSettings: vi.fn(() => ({
+      sampleRate: 48000,
+      channelCount: 1,
+      autoGainControl: false,
+      echoCancellation: false,
+      noiseSuppression: false,
+    })),
+    kind: 'audio',
+    readyState: 'live',
+    muted: false,
+  };
 }
 
 /** Minimal mock for a MediaStream */
 function makeMockMediaStream(tracks = [makeMockTrack()]) {
   return {
     getTracks: vi.fn(() => tracks),
+    getAudioTracks: vi.fn(() => tracks),
   };
 }
 
@@ -75,6 +88,7 @@ function makeMockMediaStream(tracks = [makeMockTrack()]) {
 function installMockWebAudio(opts: {
   sampleRate?: number;
   fftDataOverride?: (buf: Float32Array) => void;
+  timeDomainDataOverride?: (buf: Float32Array) => void;
   getUserMediaImpl?: () => Promise<unknown>;
 } = {}) {
   const sampleRate = opts.sampleRate ?? 48000;
@@ -96,6 +110,13 @@ function installMockWebAudio(opts: {
         opts.fftDataOverride(buf);
       } else {
         buf.fill(-100); // silence by default
+      }
+    }),
+    getFloatTimeDomainData: vi.fn((buf: Float32Array) => {
+      if (opts.timeDomainDataOverride) {
+        opts.timeDomainDataOverride(buf);
+      } else {
+        buf.fill(0);
       }
     }),
     connect: vi.fn(),
@@ -548,7 +569,7 @@ describe('AcousticReceiver — preamble detection', () => {
    *   bit = 0 → bin0 is louder (by > MIN_SNR_MARGIN_DB = 3 dB)
    *   bit = 1 → bin1 is louder
    *
-   * At 48 kHz, fftSize 512: bin0 = 13, bin1 = 23.
+   * At 48 kHz and fftSize 2048: bin0 = 51, bin1 = 94.
    */
 
   it('fires onPreamble after ≥ 16 consecutive alternating bit pairs', async () => {
@@ -560,8 +581,8 @@ describe('AcousticReceiver — preamble detection', () => {
       fftDataOverride: (buf: Float32Array) => {
         buf.fill(-100);
         const symbolIndex = Math.floor(callCount / SAMPLES_PER_SYMBOL);
-        // Preamble alternates by symbol; each symbol is sampled five times.
-        // With 48 kHz, fftSize 512: bin0=13, bin1=23.
+        // Preamble alternates by symbol; each symbol uses the configured sample count.
+        // With 48 kHz and fftSize 2048: bin0=51, bin1=94.
         if (symbolIndex % 2 === 0) {
           buf[TEST_BIN_1] = -20; // bit 1: freq1 is loud
         } else {
@@ -659,6 +680,46 @@ describe('AcousticReceiver — preamble detection', () => {
     vi.advanceTimersByTime(opts.symbolDuration * 1000 * 100);
 
     expect(opts.onPreamble).toHaveBeenCalledTimes(1);
+
+    receiver.stop();
+  });
+});
+
+describe('AcousticReceiver audio diagnostics', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  it('reports detected tones, frequency margin, microphone peak, and clipping suspicion', async () => {
+    let sampleCount = 0;
+    const diagnostics = vi
+      .spyOn(console, 'info')
+      .mockImplementation(() => undefined);
+    installMockWebAudio({
+      fftDataOverride: (buf: Float32Array) => {
+        buf.fill(-100);
+        const symbolIndex = Math.floor(sampleCount / SAMPLES_PER_SYMBOL);
+        buf[symbolIndex % 2 === 0 ? TEST_BIN_1 : TEST_BIN_0] = -20;
+        sampleCount++;
+      },
+      timeDomainDataOverride: (buf) => buf.fill(1),
+    });
+
+    const options = makeOptions();
+    const receiver = new AcousticReceiver(options);
+    await receiver.start();
+    vi.advanceTimersByTime(options.symbolDuration * 1000 * 40);
+
+    const logText = diagnostics.mock.calls
+      .map(([message]) => String(message))
+      .join('\n');
+    expect(logText).toContain('Mic active');
+    expect(logText).toContain('agc=false');
+    expect(logText).toContain('tones=1200Hz:');
+    expect(logText).toContain('2200Hz:');
+    expect(logText).toContain('avg bin margin=');
+    expect(logText).toContain('mic peak=1.000 (0.0dBFS)');
+    expect(logText).toContain('possible flat-top clipping');
 
     receiver.stop();
   });

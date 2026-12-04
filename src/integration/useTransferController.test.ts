@@ -1,12 +1,30 @@
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { PREAMBLE_BIT_COUNT, SYMBOL_DURATION } from '../audio/config.ts';
+import {
+  DEFAULT_TX_VOLUME,
+  PREAMBLE_BIT_COUNT,
+  SYMBOL_DURATION,
+} from '../audio/config.ts';
 import { buildFrame, decodeText, encodeText, parseFrame } from '../protocol/frame.ts';
 import { formatParseError, useTransferController } from './useTransferController.ts';
 
 describe('end-to-end protocol ↔ integration pipeline', () => {
-  it('starts the shared sender and receiver speed setting at 40 ms', () => {
+  it('starts Tone Volume at the configured 15% default', () => {
+    let initialVolume: number | undefined;
+
+    function Probe() {
+      initialVolume = useTransferController().volume;
+      return null;
+    }
+
+    renderToString(createElement(Probe));
+
+    expect(initialVolume).toBe(DEFAULT_TX_VOLUME);
+    expect(initialVolume).toBe(0.15);
+  });
+
+  it('starts the shared sender and receiver speed setting at 60 ms', () => {
     let initialDuration: number | undefined;
 
     function Probe() {
@@ -17,7 +35,7 @@ describe('end-to-end protocol ↔ integration pipeline', () => {
     renderToString(createElement(Probe));
 
     expect(initialDuration).toBe(SYMBOL_DURATION);
-    expect(initialDuration).toBe(0.04);
+    expect(initialDuration).toBe(0.06);
   });
 
   it('encodes Urdu and ASCII text into a frame and decodes receiver-style bits back', () => {

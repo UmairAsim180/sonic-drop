@@ -18,12 +18,12 @@ export const FSK_FREQ_1 = 2200;
 
 /**
  * Duration of each symbol (bit) in seconds.
- * 40 ms is the default symbol duration; 60 ms and 80 ms are fallback presets.
+ * 60 ms is the default symbol duration; 40 ms and 80 ms remain available.
  */
-export const SYMBOL_DURATION = 0.04; // 40 ms
+export const SYMBOL_DURATION = 0.06; // 60 ms
 
 /**
- * Supported symbol duration presets (seconds), ordered from fastest to most reliable.
+ * Supported symbol duration presets (seconds).
  * Both sender and receiver must select the same duration.
  */
 export const SYMBOL_DURATION_OPTIONS = [0.04, 0.06, 0.08] as const;
@@ -35,17 +35,16 @@ export const SYMBOL_DURATION_OPTIONS = [0.04, 0.06, 0.08] as const;
 export const SYMBOL_FADE_TIME = 0.01; // 10 ms
 
 /**
- * Default transmitter output gain (0.0–1.0).
- * 0.35 (-9 dB) reduces audible harshness and speaker clipping while preserving
- * clear tone separation above room noise.
+ * Default transmitter output gain (linear amplitude).
+ * 0.15 corresponds to a -16.5 dBFS sine peak before device output.
  */
-export const DEFAULT_TX_VOLUME = 0.35;
+export const DEFAULT_TX_VOLUME = 0.15;
 
 /** Minimum allowed transmitter gain. */
 export const MIN_TX_VOLUME = 0.05;
 
-/** Maximum allowed transmitter gain. */
-export const MAX_TX_VOLUME = 1.0;
+/** Maximum app-side gain, leaving headroom below full scale. */
+export const MAX_TX_VOLUME = 0.75;
 
 // ══════════════════════════════════════════════════════════════════════════
 // Frame Protocol Constants
@@ -91,8 +90,8 @@ export const CRC_INIT = 0xffff;
 // Receiver FFT and Timing
 // ══════════════════════════════════════════════════════════════════════════
 
-/** AnalyserNode FFT size: 10.7 ms per reading at 48 kHz. */
-export const FFT_SIZE = 512;
+/** AnalyserNode FFT size (2048 = ~23.4 Hz/bin @ 48 kHz, ~42.7 ms window). */
+export const FFT_SIZE = 2048;
 
 /**
  * AnalyserNode smoothingTimeConstant.
@@ -102,10 +101,15 @@ export const SMOOTHING_CONSTANT = 0.1;
 
 /**
  * Number of FFT samples to take per symbol period (majority voting).
- * Five readings provide a majority even when one or two observations overlap
- * symbol transitions.
+ * 3 samples per symbol gives ~26.7 ms spacing at 80 ms with low timer-jitter risk.
  */
-export const SAMPLES_PER_SYMBOL = 5;
+export const SAMPLES_PER_SYMBOL = 3;
+
+/**
+ * Enable concise milestone debug logging in the browser console.
+ * Set to false to silence diagnostic logs.
+ */
+export const DEBUG_AUDIO = true;
 
 /**
  * Receiver timeout: milliseconds of silence after preamble detection before giving up.

@@ -69,32 +69,36 @@ Both `buildFrame()` (sender) and `parseFrame()` (receiver) must use **identical*
 |---|---|---|
 | Frequency for binary `0` | **1200 Hz** | Bell 202 standard pair |
 | Frequency for binary `1` | **2200 Hz** | 1000 Hz gap; well separated in FFT |
-| Symbol duration | **40 ms default** | 60 ms balanced; 80 ms reliable fallback |
+| Symbol duration | **60 ms default** | 40 ms fast; 80 ms reliable fallback |
 | Bit order | **MSB first** | Most significant bit of each byte first |
 | Byte order | **Big-endian** | For all multi-byte fields (sync marker, CRC) |
 | Amplitude ramp | **10 ms** | Linear gain fade at symbol boundaries (suppresses clicks) |
 
 All values come from `src/audio/config.ts`.
 
-The sender and receiver share the selected duration in the application. The
-speed selector defaults to 40 ms and remains available to switch both sides to
-60 ms or 80 ms.
+The sender and receiver share a selected duration within the application, but
+the selection is not transmitted between devices. Set the same duration on
+both devices. The selector defaults to 60 ms; 40 ms and 80 ms remain available.
 
 ---
 
 ## 4. Receiver Detection and Timing
 
-The receiver uses a 512-sample FFT (about 10.7 ms of audio at 48 kHz) and takes
-five readings per symbol, combining their decisions by majority vote. Reads are
-scheduled from a monotonic clock to limit software-timer drift. After detecting
-the alternating preamble, the receiver searches bit-by-bit for the sync marker
-so it can establish the frame boundary before reading Version and Length.
+The receiver currently uses a 2048-sample FFT (about 42.7 ms at 48 kHz) and
+takes three readings per symbol, combining their decisions by majority vote.
+The windows overlap: at the default 60 ms duration, readings are 20 ms apart.
+They are therefore correlated observations, not three independent samples.
+Reads are scheduled from a monotonic clock. A missed slot is accounted for if it
+falls within the current symbol; if a delay crosses a symbol boundary during a
+frame, the receiver abandons that frame rather than silently shifting bit
+boundaries. During preamble search it clears its preamble candidate and resumes
+at a new sample-group boundary. After detecting the alternating preamble, it
+searches bit-by-bit for the sync marker before reading Version and Length.
 
-The shorter FFT makes faster symbols more distinguishable than the previous
-2048-sample window, which covered about 42.7 ms at 48 kHz and could span most or
-all of a 60 ms or 40 ms symbol. This is an implementation improvement, not a
-guarantee of acoustic reliability: speaker, microphone, operating-system audio
-processing, room noise, and clock differences still require two-device testing.
+FFT size and polling cadence are receiver implementation settings, not wire
+format. This configuration has not been proven reliable acoustically by
+automated tests: speaker, microphone, operating-system audio processing, room
+noise, and clock differences still require two-device testing.
 
 ## 5. Receiver State Machine
 
@@ -169,19 +173,28 @@ type ParseResult =
 |---|---|---|
 | `FSK_FREQ_0` | `src/audio/config.ts` | 1200 |
 | `FSK_FREQ_1` | `src/audio/config.ts` | 2200 |
-| `SYMBOL_DURATION` | `src/audio/config.ts` | 0.04 |
+| `SYMBOL_DURATION` | `src/audio/config.ts` | 0.06 |
+| `DEFAULT_TX_VOLUME` | `src/audio/config.ts` | 0.15 (15%, linear gain) |
+| `MIN_TX_VOLUME` / `MAX_TX_VOLUME` | `src/audio/config.ts` | 0.05 / 0.75 |
 | `PREAMBLE_BIT_COUNT` | `src/audio/config.ts` | 32 |
 | `PREAMBLE_THRESHOLD` | `src/audio/config.ts` | 16 (pairs) |
 | `SYNC_MARKER` | `src/audio/config.ts` | 0x16F3 |
 | `PROTOCOL_VERSION` | `src/audio/config.ts` | 0x01 |
 | `CRC_POLY` | `src/audio/config.ts` | 0x1021 |
 | `CRC_INIT` | `src/audio/config.ts` | 0xFFFF |
-| `FFT_SIZE` | `src/audio/config.ts` | 512 |
+| `FFT_SIZE` | `src/audio/config.ts` | 2048 |
 | `MAX_PAYLOAD_BYTES` | `src/audio/config.ts` | 255 |
 | `TransferState` | `src/types.ts` | — |
 | `ParseResult` | `src/types.ts` | — |
 | `ReceiveOptions` | `src/types.ts` | — |
 | `TransmitOptions` | `src/types.ts` | — |
+
+The sender's gain is linear, not a decibel or perceptual scale. A sine oscillator
+at 15% gain has an estimated peak of 0.15 (about -16.5 dBFS) before operating
+system and speaker output. The app caps gain at 75% to retain digital headroom.
+This cannot prevent distortion in a physical speaker or microphone; the browser
+logs transmitter gain and receiver input peaks/clipping indicators to help
+compare device behavior.
 
 ---
 

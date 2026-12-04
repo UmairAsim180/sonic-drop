@@ -15,6 +15,7 @@
  */
 
 import {
+  DEBUG_AUDIO,
   DEFAULT_TX_VOLUME,
   FSK_FREQ_0,
   FSK_FREQ_1,
@@ -103,6 +104,17 @@ export async function transmitBits(
 
   if (activeTransmissionCancel !== null) {
     throw new Error('transmitBits: a transmission is already in progress');
+  }
+
+  if (DEBUG_AUDIO) {
+    const estimatedPeakDbfs = 20 * Math.log10(volume);
+    const clippingStatus =
+      volume >= 1 ? 'possible at full scale' : 'not expected before device output';
+    console.info(
+      `[SONICDROP TX] bits=${bits.length} | gain=${Math.round(volume * 100)}% (${volume.toFixed(2)} linear) | ` +
+        `estimated post-gain peak=${volume.toFixed(3)} (${estimatedPeakDbfs.toFixed(1)} dBFS) | ` +
+        `digital clipping=${clippingStatus}; speaker/microphone saturation requires receiver measurements`,
+    );
   }
 
   let cancelledEarly = false;
