@@ -146,17 +146,18 @@ export default function TransmitterDemo() {
   const buttonStyle: React.CSSProperties = {
     padding: '0.5rem 1rem',
     fontSize: '0.875rem',
-    border: '1px solid #ccc',
+    border: '1px solid var(--color-border)',
     borderRadius: '4px',
     cursor: isTransmitting ? 'not-allowed' : 'pointer',
     opacity: isTransmitting ? 0.5 : 1,
-    backgroundColor: isTransmitting ? '#eee' : '#fff',
+    backgroundColor: isTransmitting ? 'var(--color-hover)' : 'var(--color-input-bg)',
+    color: 'var(--color-text-main)',
   };
 
   return (
-    <div style={{ border: '1px solid #ddd', borderRadius: '8px', padding: '1rem', backgroundColor: '#f9f9f9' }}>
+    <div style={{ border: '1px solid var(--color-border)', borderRadius: '8px', padding: '1rem', backgroundColor: 'var(--color-card-bg)' }}>
       <h2 style={{ margin: '0 0 0.5rem 0', fontSize: '1rem' }}>🧪 Audio Transmitter Test Harness</h2>
-      <p style={{ margin: '0 0 1rem 0', fontSize: '0.875rem', color: '#555' }}>
+      <p style={{ margin: '0 0 1rem 0', fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
         Config: {FSK_FREQ_0} Hz (0) / {FSK_FREQ_1} Hz (1) @ {SYMBOL_DURATION * 1000} ms/symbol
       </p>
 
@@ -178,8 +179,13 @@ export default function TransmitterDemo() {
       <div
         style={{
           padding: '0.75rem',
-          backgroundColor: status.startsWith('Error') ? '#fee' : status.startsWith('Done') ? '#efe' : '#fff',
-          border: '1px solid #ccc',
+          backgroundColor: status.startsWith('Error')
+            ? 'color-mix(in srgb, var(--color-error) 12%, var(--color-card-bg))'
+            : status.startsWith('Done')
+              ? 'color-mix(in srgb, var(--color-success) 12%, var(--color-card-bg))'
+              : 'var(--color-input-bg)',
+          color: 'var(--color-text-main)',
+          border: '1px solid var(--color-border)',
           borderRadius: '4px',
           fontSize: '0.875rem',
           fontFamily: 'monospace',
@@ -188,7 +194,7 @@ export default function TransmitterDemo() {
         <strong>Status:</strong> {status}
       </div>
 
-      <details style={{ marginTop: '1rem', fontSize: '0.875rem', color: '#666' }}>
+      <details style={{ marginTop: '1rem', fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
         <summary style={{ cursor: 'pointer' }}>How to use this test harness</summary>
         <ul style={{ marginTop: '0.5rem', paddingLeft: '1.5rem' }}>
           <li><strong>Alternating bits:</strong> Should produce 8 clearly distinct tone pairs (high–low–high–low…). Tests preamble generation.</li>
